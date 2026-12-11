@@ -2,6 +2,9 @@ import type { SharedValue } from 'react-native-reanimated';
 import { useSharedValue } from 'react-native-reanimated';
 import { useMemo } from 'react';
 
+export const DEFAULT_MAX_SCALE = 4;
+export const DEFAULT_DOUBLE_TAP_SCALE = 2.5;
+
 /** Shared values the gestures, the items and the component all read. */
 export type GalleryState = {
   width: SharedValue<number>;
@@ -47,8 +50,8 @@ export function useGalleryState(initialIndex: number): GalleryState {
   const contentHeight = useSharedValue(0);
   const pullY = useSharedValue(0);
   const dismissing = useSharedValue(false);
-  const maxScale = useSharedValue(4);
-  const doubleTapScale = useSharedValue(2.5);
+  const maxScale = useSharedValue(DEFAULT_MAX_SCALE);
+  const doubleTapScale = useSharedValue(DEFAULT_DOUBLE_TAP_SCALE);
   const dismissEnabled = useSharedValue(false);
   const dismissDistance = useSharedValue(0);
   const dismissVelocity = useSharedValue(0);
