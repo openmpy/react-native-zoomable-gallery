@@ -1,3 +1,8 @@
+const DEFAULT_RUBBERBAND_COEFFICIENT = 0.55;
+// `rubberband` never reaches a full `dimension` past the edge. `unrubberband`
+// treats anything further out as just short of it.
+const MAX_RESISTED_RATIO = 0.99;
+
 export function clamp(value: number, min: number, max: number): number {
   'worklet';
   return Math.min(Math.max(value, min), max);
@@ -27,7 +32,7 @@ export function rubberband(
   min: number,
   max: number,
   dimension: number,
-  coefficient = 0.55
+  coefficient?: number
 ): number {
   'worklet';
   if (value >= min && value <= max) {
@@ -38,10 +43,44 @@ export function rubberband(
     return clamp(value, min, max);
   }
 
+  // Defaults go in the body: the worklet plugin does not capture constants
+  // that only a default parameter refers to.
+  const c = coefficient ?? DEFAULT_RUBBERBAND_COEFFICIENT;
   const edge = value < min ? min : max;
   const overshoot = Math.abs(value - edge);
-  const resisted =
-    (1 - 1 / ((overshoot * coefficient) / dimension + 1)) * dimension;
+  const resisted = (1 - 1 / ((overshoot * c) / dimension + 1)) * dimension;
 
   return value < min ? min - resisted : max + resisted;
+}
+
+/**
+ * The inverse of `rubberband`: the value that `rubberband` turns into `value`.
+ * A drag that starts while content is past its edge starts from here, so the
+ * content does not jump when the drag takes over.
+ */
+export function unrubberband(
+  value: number,
+  min: number,
+  max: number,
+  dimension: number,
+  coefficient?: number
+): number {
+  'worklet';
+  if (value >= min && value <= max) {
+    return value;
+  }
+
+  if (dimension <= 0) {
+    return value;
+  }
+
+  const c = coefficient ?? DEFAULT_RUBBERBAND_COEFFICIENT;
+  const edge = value < min ? min : max;
+  const resisted = Math.min(
+    Math.abs(value - edge),
+    dimension * MAX_RESISTED_RATIO
+  );
+  const overshoot = (dimension * resisted) / (c * (dimension - resisted));
+
+  return value < min ? min - overshoot : max + overshoot;
 }

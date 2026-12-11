@@ -56,6 +56,7 @@ describe('math worklets', () => {
     ['clamp', clampModule.clamp, [5, 0, 3]],
     ['clampSymmetric', clampModule.clampSymmetric, [-50, 20]],
     ['rubberband', clampModule.rubberband, [500, 0, 400, 400]],
+    ['unrubberband', clampModule.unrubberband, [500, 0, 400, 400]],
     ['detectAxis', gesturesModule.detectAxis, [10, 20]],
     ['detectAxis with a ratio', gesturesModule.detectAxis, [10, 20, 3]],
     ['shouldDismiss', gesturesModule.shouldDismiss, [200, 0]],
