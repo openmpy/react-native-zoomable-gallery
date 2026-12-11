@@ -219,13 +219,13 @@ export function useGalleryGesture(
 
   const beginPan = (translationX: number, translationY: number) => {
     'worklet';
-    cancelAnimation(state.scroll);
-    cancelAnimation(state.pullY);
-
+    // Leave a dismissal running: cancelling it would never call onDismiss.
     if (state.dismissing.value || pinching.value || state.count.value === 0) {
       mode.value = MODE_IDLE;
       return;
     }
+
+    cancelAnimation(state.scroll);
 
     // The zoom may still belong to an item that is sliding away.
     const zoomed =
@@ -245,6 +245,8 @@ export function useGalleryGesture(
       detectAxis(translationX, translationY) === 'vertical'
     ) {
       mode.value = MODE_PULL;
+      // Take over a pull that is springing back. Other drags let it finish.
+      cancelAnimation(state.pullY);
     } else {
       mode.value = MODE_PAGE;
     }
