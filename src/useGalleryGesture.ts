@@ -127,8 +127,15 @@ export function useGalleryGesture(
       scheduleOnRN(callbacks.onIndexChange, target);
     }
 
-    const settled = () => {
+    // A drag that catches the slide cancels it. The item sliding away then
+    // keeps its zoom until the gallery comes to rest, rather than snapping
+    // back to fit while it is still on screen.
+    const settled = (finished?: boolean) => {
       'worklet';
+      if (finished === false) {
+        return;
+      }
+
       if (state.zoomIndex.value !== state.index.value) {
         resetZoom(state.index.value, false);
       }
@@ -220,7 +227,12 @@ export function useGalleryGesture(
       return;
     }
 
-    if (isZoomed(state.scale.value)) {
+    // The zoom may still belong to an item that is sliding away.
+    const zoomed =
+      state.zoomIndex.value === state.index.value &&
+      isZoomed(state.scale.value);
+
+    if (zoomed) {
       // Hold the zoom where it is, even halfway through an animation, and
       // drag from there.
       cancelAnimation(state.scale);
