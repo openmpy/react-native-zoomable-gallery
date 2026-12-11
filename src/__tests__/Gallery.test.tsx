@@ -306,6 +306,43 @@ describe('pull to dismiss', () => {
     expect(onDismiss).not.toHaveBeenCalled();
   });
 
+  it('finishes dismissing when a drag starts while the item leaves', async () => {
+    const onDismiss = jest.fn();
+    await renderGallery({ onDismiss });
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: 0, translationY: 10 },
+        { translationX: 0, translationY: 200 },
+        { state: State.END, translationX: 0, translationY: 200 },
+      ]);
+    });
+    await advance(50);
+    await drag({ y: 30 });
+
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets a short pull finish springing back when a sideways drag starts', async () => {
+    await renderGallery({ onDismiss: jest.fn() });
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: 0, translationY: 10 },
+        { translationX: 0, translationY: 60 },
+        { state: State.END, translationX: 0, translationY: 60 },
+      ]);
+    });
+    await advance(50);
+    await drag({ x: -250, velocityX: -1000 });
+
+    expect(screen.getByText('b active')).toBeTruthy();
+    expect(zoomOf('a').y).toBe(0);
+    expect(zoomOf('b active').y).toBe(0);
+  });
+
   it('does nothing on a vertical drag when dismissing is off', async () => {
     const onIndexChange = jest.fn();
     await renderGallery({ onIndexChange });
