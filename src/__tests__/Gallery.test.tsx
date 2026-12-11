@@ -349,6 +349,19 @@ describe('zoom', () => {
     expect(onIndexChange).toHaveBeenCalledWith(1);
   });
 
+  it('snaps a barely zoomed pinch back to fit', async () => {
+    await renderGallery();
+
+    await pinch(1.005);
+
+    const zoom = screen.getByText('a active').parent?.parent;
+    const { transform } = animatedStyle(zoom) as {
+      transform: [unknown, unknown, { scale: number }];
+    };
+
+    expect(transform[2].scale).toBe(1);
+  });
+
   it('resets the zoom when the page changes', async () => {
     const onIndexChange = jest.fn();
     await renderGallery({ onIndexChange });

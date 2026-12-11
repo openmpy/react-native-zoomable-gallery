@@ -140,12 +140,13 @@ export function useGalleryGesture(
 
   const settleZoom = () => {
     'worklet';
+    // A scale that barely differs from fit would leave the item neither
+    // zoomed nor at rest, so the next drag would page it slightly enlarged.
+    const scale = isZoomed(state.scale.value)
+      ? clamp(state.scale.value, 1, state.maxScale.value)
+      : 1;
     const target = clampTransform(
-      {
-        scale: clamp(state.scale.value, 1, state.maxScale.value),
-        x: state.x.value,
-        y: state.y.value,
-      },
+      { scale, x: state.x.value, y: state.y.value },
       content(),
       container()
     );
