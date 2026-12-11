@@ -2,6 +2,10 @@
 
 A zoomable, swipeable photo gallery for React Native with pinch, double-tap and pull-to-dismiss.
 
+| iOS | Android |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/openmpy/react-native-zoomable-gallery/main/.github/assets/demo-ios.webp" width="300" alt="The example app on iOS: swiping between photos, double-tap zoom, pinch zoom, swiping on from the edge of a zoomed photo and pulling down to dismiss" /> | <img src="https://raw.githubusercontent.com/openmpy/react-native-zoomable-gallery/main/.github/assets/demo-android.webp" width="300" alt="The same gestures in the example app on Android" /> |
+
 ## Features
 
 - Swipe between photos without a `FlatList`, with velocity-aware paging
