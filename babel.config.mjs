@@ -9,4 +9,11 @@ export default {
       presets: ['module:@react-native/babel-preset'],
     },
   ],
+  env: {
+    // The published code keeps its worklet directives for the app's own
+    // Babel plugin. Only tests run the plugin here.
+    test: {
+      plugins: ['react-native-worklets/plugin'],
+    },
+  },
 };

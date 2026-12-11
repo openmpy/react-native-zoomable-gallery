@@ -62,6 +62,7 @@
     "@react-native/babel-preset": "0.88.2",
     "@react-native/eslint-config": "0.88.2",
     "@react-native/jest-preset": "0.88.2",
+    "@testing-library/react-native": "^14.1.0",
     "@types/react": "^19.2.0",
     "del-cli": "^8.0.1",
     "eslint": "^9.39.5",
@@ -76,6 +77,7 @@
     "react-native-gesture-handler": "~3.3.0",
     "react-native-reanimated": "4.7.1",
     "react-native-worklets": "0.13.0",
+    "test-renderer": "^1.0.0",
     "typescript": "^6.0.3"
   },
   "peerDependencies": {
@@ -135,6 +137,13 @@
     "modulePathIgnorePatterns": [
       "<rootDir>/example/node_modules",
       "<rootDir>/lib/"
+    ],
+    "resolver": "<rootDir>/jest/resolver.js",
+    "setupFilesAfterEnv": [
+      "<rootDir>/jest/setup.ts"
+    ],
+    "transformIgnorePatterns": [
+      "node_modules/(?!((jest-)?react-native(-[a-z-]+)?|@react-native(-community)?)/)"
     ]
   }
 }
