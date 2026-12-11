@@ -59,6 +59,7 @@ describe('math worklets', () => {
     ['unrubberband', clampModule.unrubberband, [500, 0, 400, 400]],
     ['detectAxis', gesturesModule.detectAxis, [10, 20]],
     ['detectAxis with a ratio', gesturesModule.detectAxis, [10, 20, 3]],
+    ['panAxis', gesturesModule.panAxis, [0, 0, 40, 600]],
     ['shouldDismiss', gesturesModule.shouldDismiss, [200, 0]],
     [
       'shouldDismiss with a threshold',

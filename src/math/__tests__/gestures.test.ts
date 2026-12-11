@@ -1,6 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { detectAxis, dismissDirection, shouldDismiss } from '../gestures';
+import {
+  detectAxis,
+  dismissDirection,
+  panAxis,
+  shouldDismiss,
+} from '../gestures';
 
 function atAngle(degrees: number): [number, number] {
   const radians = (degrees * Math.PI) / 180;
@@ -25,6 +30,18 @@ describe('detectAxis', () => {
 
   it('accepts a custom ratio', () => {
     expect(detectAxis(10, 11, 1)).toBe('vertical');
+  });
+});
+
+describe('panAxis', () => {
+  it('goes by the translation when there is one', () => {
+    expect(panAxis(2, 12, -500, 0)).toBe('vertical');
+    expect(panAxis(12, 2, 0, 500)).toBe('horizontal');
+  });
+
+  it('goes by the velocity when the pan activates without translation', () => {
+    expect(panAxis(0, 0, 40, 600)).toBe('vertical');
+    expect(panAxis(0, 0, -600, 60)).toBe('horizontal');
   });
 });
 
