@@ -119,9 +119,11 @@ async function tap(testID: 'gallery-tap' | 'gallery-double-tap') {
 
 type Transform = { x: number; y: number; scale: number };
 
-// Text > measure view > zoom view.
+// Text > measure view > zoom view. Items off screen are hidden from
+// accessibility, so look them up too.
 function zoomOf(label: string): Transform {
-  const zoom = screen.getByText(label).parent?.parent;
+  const zoom = screen.getByText(label, { includeHiddenElements: true }).parent
+    ?.parent;
   const { transform } = animatedStyle(zoom) as {
     transform: [
       { translateX: number },
@@ -139,7 +141,8 @@ function zoomOf(label: string): Transform {
 
 // Text > measure view > zoom view > page.
 function pageOffsetOf(label: string): number {
-  const page = screen.getByText(label).parent?.parent?.parent;
+  const page = screen.getByText(label, { includeHiddenElements: true }).parent
+    ?.parent?.parent;
   const { transform } = animatedStyle(page) as {
     transform: [{ translateX: number }];
   };
@@ -514,6 +517,57 @@ describe('continuity', () => {
     await drag({ x: -30 });
 
     expect(zoomOf('a active')).toEqual({ x: 0, y: 0, scale: 1 });
+  });
+
+  describe('when a drag catches the slide away from a zoomed item', () => {
+    async function leaveZoomedItemAndCatch() {
+      await renderGallery();
+      await tap('gallery-double-tap');
+
+      // Drags past the edge of the zoomed item on to the next one.
+      await act(async () => {
+        fireGestureHandler(getByGestureTestId('gallery-pan'), [
+          { state: State.BEGAN, translationX: 0 },
+          { state: State.ACTIVE, translationX: -10 },
+          { translationX: -600, velocityX: -800 },
+          { state: State.END, translationX: -600, velocityX: -800 },
+        ]);
+      });
+      await advance(60);
+      // The item is still partly on screen.
+      expect(pageOffsetOf('a')).toBeGreaterThan(-WIDTH);
+    }
+
+    it('keeps the zoom of the item sliding away', async () => {
+      await leaveZoomedItemAndCatch();
+
+      await act(async () => {
+        fireGestureHandler(getByGestureTestId('gallery-pan'), [
+          { state: State.BEGAN, translationX: 0 },
+          { state: State.ACTIVE, translationX: 0 },
+        ]);
+      });
+      await advance(16);
+
+      expect(zoomOf('a').scale).toBe(2.5);
+    });
+
+    it('resets the zoom once the item has left', async () => {
+      await leaveZoomedItemAndCatch();
+      await drag({});
+
+      expect(screen.getByText('b active')).toBeTruthy();
+      expect(zoomOf('a').scale).toBe(1);
+      expect(zoomOf('b active')).toEqual({ x: 0, y: 0, scale: 1 });
+    });
+
+    it('is still zoomed when the drag goes back to it', async () => {
+      await leaveZoomedItemAndCatch();
+      await drag({ x: 300, velocityX: 800 });
+
+      expect(screen.getByText('a active')).toBeTruthy();
+      expect(zoomOf('a active').scale).toBe(2.5);
+    });
   });
 });
 
