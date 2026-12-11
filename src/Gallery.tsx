@@ -21,12 +21,15 @@ import { clamp } from './math/clamp';
 import { DEFAULT_DISMISS_THRESHOLD } from './math/gestures';
 import type { Size } from './math/types';
 import { containSize } from './math/zoom';
-import { type GalleryState, pageSize, useGalleryState } from './state';
+import {
+  DEFAULT_DOUBLE_TAP_SCALE,
+  DEFAULT_MAX_SCALE,
+  type GalleryState,
+  pageSize,
+  useGalleryState,
+} from './state';
 import type { GalleryProps, GalleryRenderItemInfo } from './types';
 import { useGalleryGesture } from './useGalleryGesture';
-
-const DEFAULT_MAX_SCALE = 4;
-const DEFAULT_DOUBLE_TAP_SCALE = 2.5;
 
 function defaultKeyExtractor(_item: unknown, index: number): string {
   return String(index);
