@@ -4,7 +4,7 @@ A zoomable, swipeable photo gallery for React Native with pinch, double-tap and 
 
 > **Work in progress.** This package is not published yet and the API may change.
 
-## Planned features
+## Features
 
 - Swipe between photos without a `FlatList`, with velocity-aware paging
 - Pinch and double-tap zoom, with separate limits for each
@@ -17,6 +17,79 @@ A zoomable, swipeable photo gallery for React Native with pinch, double-tap and 
 
 - React Native New Architecture
 - `react-native-reanimated` 4, `react-native-worklets` 0.5 or later, `react-native-gesture-handler` 3
+
+## Usage
+
+```tsx
+import { Image } from 'react-native';
+import { Gallery } from 'react-native-zoomable-gallery';
+
+type Photo = { uri: string; width: number; height: number };
+
+function PhotoViewer({ photos, onClose }: { photos: Photo[]; onClose: () => void }) {
+  return (
+    <Gallery
+      data={photos}
+      keyExtractor={(photo) => photo.uri}
+      itemSize={(photo) => ({ width: photo.width, height: photo.height })}
+      renderItem={({ item }) => (
+        <Image source={{ uri: item.uri }} style={{ width: '100%', height: '100%' }} />
+      )}
+      onDismiss={onClose}
+    />
+  );
+}
+```
+
+The gallery fills its parent. Wrap your app in `GestureHandlerRootView`, and wrap the content of a `Modal` in one too, because a modal is a separate native root.
+
+### Sizing items
+
+Zooming needs to know how large each item is on screen.
+
+- **Pass `itemSize`** when you know an item's intrinsic size, such as a photo's pixel size. The gallery fits it inside the screen and renders the item in a box of that size, so the item can fill the box with `width: '100%'` and `height: '100%'`.
+- **Otherwise**, give the item its own size. The gallery measures it. An item that fills the screen this way can be panned into its empty margins when zoomed.
+
+### Fading a backdrop while pulling
+
+```tsx
+const pullOffset = useSharedValue(0);
+const backdropStyle = useAnimatedStyle(() => ({
+  opacity: interpolate(Math.abs(pullOffset.value), [0, 300], [1, 0], Extrapolation.CLAMP),
+}));
+
+<Gallery pullOffset={pullOffset} onDismiss={onClose} /* ... */ />;
+```
+
+## Props
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `data` | `readonly T[]` | required | The items to show. |
+| `renderItem` | `({ item, index, isActive }) => ReactElement` | required | Renders an item. `isActive` is true for the item on screen. |
+| `keyExtractor` | `(item, index) => string` | index | A stable key. The gallery uses it to stay on the current item when `data` changes. |
+| `initialIndex` | `number` | `0` | The item to show first. Read once, on mount. |
+| `itemSize` | `(item, index) => Size \| undefined` | | The intrinsic size of an item. See [Sizing items](#sizing-items). |
+| `maxScale` | `number` | `4` | The largest scale a pinch can reach. |
+| `doubleTapScale` | `number` | `2.5` | The scale a double tap zooms in to. |
+| `gap` | `number` | `0` | Space between items, in points. |
+| `windowSize` | `number` | `1` | How many items to keep rendered on each side of the current one. |
+| `onIndexChange` | `(index) => void` | | Called when the current item changes. |
+| `onTap` | `(index) => void` | | Called on a single tap, after a double tap has had time to fail. |
+| `onDismiss` | `() => void` | | Called once a pull has dismissed the item and it has left the screen. Hide or unmount the gallery here. Pull to dismiss is off without it. |
+| `dismissThreshold` | `{ distance, velocity }` | `{ distance: 120, velocity: 800 }` | How far, in points, or how fast, in points per second, a pull must go to dismiss. A fast fling back toward the start cancels. |
+| `pullOffset` | `SharedValue<number>` | | Receives the current pull distance. |
+| `style` | `StyleProp<ViewStyle>` | | Style for the container. |
+| `testID` | `string` | | Test ID for the container. |
+
+## Ref
+
+```tsx
+const gallery = useRef<GalleryRef>(null);
+
+gallery.current?.scrollToIndex(3, { animated: true });
+gallery.current?.resetZoom();
+```
 
 ## Contributing
 
