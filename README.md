@@ -2,8 +2,6 @@
 
 A zoomable, swipeable photo gallery for React Native with pinch, double-tap and pull-to-dismiss.
 
-> **Work in progress.** This package is not published yet and the API may change.
-
 ## Features
 
 - Swipe between photos without a `FlatList`, with velocity-aware paging
@@ -17,6 +15,20 @@ A zoomable, swipeable photo gallery for React Native with pinch, double-tap and 
 
 - React Native New Architecture
 - `react-native-reanimated` 4, `react-native-worklets` 0.5 or later, `react-native-gesture-handler` 3
+
+## Installation
+
+```sh
+npm install react-native-zoomable-gallery
+```
+
+Install the peer dependencies if your app does not have them yet. With Expo:
+
+```sh
+npx expo install react-native-gesture-handler react-native-reanimated react-native-worklets
+```
+
+Then follow the setup guides of [Reanimated](https://docs.swmansion.com/react-native-reanimated/docs/fundamentals/getting-started) and [Gesture Handler](https://docs.swmansion.com/react-native-gesture-handler/docs/fundamentals/installation).
 
 ## Usage
 
