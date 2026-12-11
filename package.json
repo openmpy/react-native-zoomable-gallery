@@ -1,6 +1,6 @@
 {
   "name": "react-native-zoomable-gallery",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A zoomable, swipeable photo gallery for React Native with pinch, double-tap and pull-to-dismiss",
   "main": "./lib/module/index.js",
   "types": "./lib/typescript/src/index.d.ts",
