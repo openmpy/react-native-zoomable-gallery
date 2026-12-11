@@ -10,13 +10,12 @@ export const DEFAULT_VERTICAL_RATIO = 1.5;
  * The axis a drag belongs to, from its translation or velocity when it
  * activates.
  */
-export function detectAxis(
-  x: number,
-  y: number,
-  verticalRatio = DEFAULT_VERTICAL_RATIO
-): Axis {
+export function detectAxis(x: number, y: number, verticalRatio?: number): Axis {
   'worklet';
-  return Math.abs(y) > verticalRatio * Math.abs(x) ? 'vertical' : 'horizontal';
+  // Defaults go in the body: the worklet plugin does not capture constants
+  // that only a default parameter refers to.
+  const ratio = verticalRatio ?? DEFAULT_VERTICAL_RATIO;
+  return Math.abs(y) > ratio * Math.abs(x) ? 'vertical' : 'horizontal';
 }
 
 export type DismissThreshold = {
@@ -39,9 +38,10 @@ export const DEFAULT_DISMISS_THRESHOLD: DismissThreshold = {
 export function shouldDismiss(
   translation: number,
   velocity: number,
-  threshold: DismissThreshold = DEFAULT_DISMISS_THRESHOLD
+  dismissThreshold?: DismissThreshold
 ): boolean {
   'worklet';
+  const threshold = dismissThreshold ?? DEFAULT_DISMISS_THRESHOLD;
   const fast = Math.abs(velocity) > threshold.velocity;
 
   if (fast && translation * velocity < 0) {
