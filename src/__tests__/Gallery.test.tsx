@@ -117,6 +117,42 @@ async function tap(testID: 'gallery-tap' | 'gallery-double-tap') {
   await settle();
 }
 
+type Transform = { x: number; y: number; scale: number };
+
+// Text > measure view > zoom view.
+function zoomOf(label: string): Transform {
+  const zoom = screen.getByText(label).parent?.parent;
+  const { transform } = animatedStyle(zoom) as {
+    transform: [
+      { translateX: number },
+      { translateY: number },
+      { scale: number },
+    ];
+  };
+
+  return {
+    x: transform[0].translateX,
+    y: transform[1].translateY,
+    scale: transform[2].scale,
+  };
+}
+
+// Text > measure view > zoom view > page.
+function pageOffsetOf(label: string): number {
+  const page = screen.getByText(label).parent?.parent?.parent;
+  const { transform } = animatedStyle(page) as {
+    transform: [{ translateX: number }];
+  };
+
+  return transform[0].translateX;
+}
+
+async function advance(ms: number) {
+  await act(async () => {
+    jest.advanceTimersByTime(ms);
+  });
+}
+
 beforeEach(() => {
   jest.useFakeTimers();
 });
@@ -371,6 +407,113 @@ describe('zoom', () => {
     await drag({ x: -250 });
 
     expect(onIndexChange).toHaveBeenLastCalledWith(2);
+  });
+});
+
+describe('continuity', () => {
+  it('keeps the content under the finger that stays when one lifts', async () => {
+    await renderGallery();
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pinch'), [
+        { state: State.BEGAN, scale: 1, focalX: 200, focalY: 400 },
+        { state: State.ACTIVE, scale: 1, focalX: 200, focalY: 400 },
+        { scale: 2, focalX: 200, focalY: 400, numberOfPointers: 2 },
+        // The focal point moves to the finger that is left.
+        { scale: 2, focalX: 100, focalY: 300, numberOfPointers: 1 },
+        { scale: 2, focalX: 110, focalY: 300, numberOfPointers: 1 },
+        { state: State.END, scale: 2, focalX: 110, focalY: 300 },
+      ]);
+    });
+    await settle();
+
+    expect(zoomOf('a active')).toEqual({ x: 10, y: 0, scale: 2 });
+  });
+
+  it('holds a zoomed item where it is when a drag catches it past its edge', async () => {
+    await renderGallery();
+    await tap('gallery-double-tap');
+
+    // Zooms out to 2x, where the item may move 200pt, while moving it 250pt.
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pinch'), [
+        { state: State.BEGAN, scale: 1, focalX: 200, focalY: 400 },
+        { state: State.ACTIVE, scale: 1, focalX: 200, focalY: 400 },
+        { scale: 0.8, focalX: 450, focalY: 400 },
+        { state: State.END, scale: 0.8, focalX: 450, focalY: 400 },
+      ]);
+    });
+    // Catch it while it springs back.
+    await advance(50);
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: 0, translationY: 0 },
+        { translationX: 0, translationY: 0 },
+        { state: State.END, translationX: 0, translationY: 0 },
+      ]);
+    });
+    await advance(16);
+
+    expect(pageOffsetOf('a active')).toBe(0);
+    expect(zoomOf('a active').x).toBeGreaterThan(200);
+  });
+
+  it('stops a flung zoomed item at its edge instead of past it', async () => {
+    await renderGallery();
+    await tap('gallery-double-tap');
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationY: 0 },
+        { state: State.ACTIVE, translationY: 10 },
+        { translationY: 100, velocityY: 20000 },
+        { state: State.END, translationY: 100, velocityY: 20000 },
+      ]);
+    });
+
+    // At 2.5x an 800pt tall item may move 600pt.
+    let furthest = 0;
+    for (let frame = 0; frame < 120; frame++) {
+      await advance(16);
+      furthest = Math.max(furthest, zoomOf('a active').y);
+    }
+
+    expect(furthest).toBe(600);
+  });
+
+  it('does not move a zoomed item along an axis it fits on', async () => {
+    await renderGallery({ itemSize: () => ({ width: 400, height: 200 }) });
+    await tap('gallery-double-tap');
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: -10, translationY: 10 },
+        { translationX: -50, translationY: 80 },
+        { state: State.END, translationX: -50, translationY: 80 },
+      ]);
+    });
+    await advance(16);
+
+    expect(zoomOf('a active').y).toBe(0);
+  });
+
+  it('lets an item finish springing back to fit when a drag starts', async () => {
+    await renderGallery();
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pinch'), [
+        { state: State.BEGAN, scale: 1, focalX: 200, focalY: 400 },
+        { state: State.ACTIVE, scale: 1, focalX: 200, focalY: 400 },
+        { scale: 0.5, focalX: 300, focalY: 500 },
+        { state: State.END, scale: 0.5, focalX: 300, focalY: 500 },
+      ]);
+    });
+    await advance(50);
+    await drag({ x: -30 });
+
+    expect(zoomOf('a active')).toEqual({ x: 0, y: 0, scale: 1 });
   });
 });
 

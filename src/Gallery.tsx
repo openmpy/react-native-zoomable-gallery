@@ -82,8 +82,23 @@ export function Gallery<T>({
   const activeKeyRef = useRef(keys[startIndex]);
   const layoutRef = useRef<Size | null>(null);
   const measuredRef = useRef(new Map<string, Size>());
-  const propsRef = useRef({ data, itemSize, onIndexChange, onTap, onDismiss });
-  propsRef.current = { data, itemSize, onIndexChange, onTap, onDismiss };
+  const propsRef = useRef({
+    data,
+    itemSize,
+    gap,
+    onIndexChange,
+    onTap,
+    onDismiss,
+  });
+  propsRef.current = { data, itemSize, gap, onIndexChange, onTap, onDismiss };
+
+  // Worked out from props and layout rather than from shared values: a shared
+  // value read here may not yet hold what was just written to it.
+  const restingScrollAt = useCallback(
+    (target: number) =>
+      target * ((layoutRef.current?.width ?? 0) + propsRef.current.gap),
+    []
+  );
 
   const applyContentSize = useCallback(() => {
     const container = layoutRef.current;
@@ -144,8 +159,8 @@ export function Gallery<T>({
   useEffect(() => {
     state.gap.value = gap;
     cancelAnimation(state.scroll);
-    state.scroll.value = indexRef.current * pageSize(state);
-  }, [state, gap]);
+    state.scroll.value = restingScrollAt(indexRef.current);
+  }, [state, gap, restingScrollAt]);
 
   useEffect(() => {
     applyContentSize();
@@ -171,7 +186,7 @@ export function Gallery<T>({
     }
 
     cancelAnimation(state.scroll);
-    state.scroll.value = index * pageSize(state);
+    state.scroll.value = restingScrollAt(index);
     state.index.value = index;
 
     if (keys[index] === previousKey) {
@@ -233,7 +248,7 @@ export function Gallery<T>({
     state.width.value = width;
     state.height.value = height;
     cancelAnimation(state.scroll);
-    state.scroll.value = indexRef.current * (width + state.gap.value);
+    state.scroll.value = restingScrollAt(indexRef.current);
     scheduleOnUI(resetZoom, indexRef.current, false);
     applyContentSize();
     setLayout({ width, height });

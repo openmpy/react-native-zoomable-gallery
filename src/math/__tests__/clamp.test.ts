@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { clamp, clampSymmetric, rubberband } from '../clamp';
+import { clamp, clampSymmetric, rubberband, unrubberband } from '../clamp';
 
 describe('clamp', () => {
   it('keeps a value inside the range', () => {
@@ -58,5 +58,26 @@ describe('rubberband', () => {
 
   it('clamps when there is no dimension to stretch into', () => {
     expect(rubberband(150, 0, 100, 0)).toBe(100);
+  });
+});
+
+describe('unrubberband', () => {
+  it('returns values inside the range unchanged', () => {
+    expect(unrubberband(40, 0, 100, 400)).toBe(40);
+  });
+
+  it('undoes rubberband on both sides', () => {
+    for (const value of [-300, -20, 130, 900]) {
+      const resisted = rubberband(value, 0, 100, 400);
+
+      expect(unrubberband(resisted, 0, 100, 400)).toBeCloseTo(value);
+    }
+  });
+
+  it('stays finite for values rubberband cannot reach', () => {
+    const value = unrubberband(600, 0, 100, 400);
+
+    expect(Number.isFinite(value)).toBe(true);
+    expect(value).toBeGreaterThan(600);
   });
 });

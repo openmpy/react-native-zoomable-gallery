@@ -14,7 +14,7 @@ import {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
-import { clamp, rubberband } from './math/clamp';
+import { clamp, clampSymmetric, rubberband, unrubberband } from './math/clamp';
 import { detectAxis, dismissDirection, shouldDismiss } from './math/gestures';
 import { selectPage } from './math/paging';
 import {
@@ -58,12 +58,23 @@ export function useGalleryGesture(
   const startX = useSharedValue(0);
   const startY = useSharedValue(0);
   const startPull = useSharedValue(0);
+  // Set while a zoomed drag that began past an edge has not come back inside:
+  // the content follows with resistance instead of paging or snapping in.
+  const outsideX = useSharedValue(false);
+  const outsideY = useSharedValue(false);
+  // Counts fingers landing on and lifting off the pinch. iOS can send one
+  // update after a finger lifts that still counts it while the focal point has
+  // already moved, so the count in the update alone is not enough.
+  const touchChanges = useSharedValue(0);
   const pinchStart = useSharedValue({
     scale: 1,
     x: 0,
     y: 0,
     focalX: 0,
     focalY: 0,
+    gestureScale: 1,
+    pointers: 2,
+    touchChanges: 0,
   });
 
   const content = () => {
@@ -186,11 +197,22 @@ export function useGalleryGesture(
     );
   };
 
+  // Coasts to a stop at the edge rather than past it: content flung beyond
+  // the edge would show the backdrop where the next item does not reach.
+  const glide = (value: number, velocity: number, bound: number) => {
+    'worklet';
+    if (Math.abs(value) > bound) {
+      return withTiming(clampSymmetric(value, bound), {
+        duration: SETTLE_DURATION,
+        easing: easeOut,
+      });
+    }
+    return withDecay({ velocity, clamp: [-bound, bound] });
+  };
+
   const beginPan = (translationX: number, translationY: number) => {
     'worklet';
     cancelAnimation(state.scroll);
-    cancelAnimation(state.x);
-    cancelAnimation(state.y);
     cancelAnimation(state.pullY);
 
     if (state.dismissing.value || pinching.value || state.count.value === 0) {
@@ -199,6 +221,11 @@ export function useGalleryGesture(
     }
 
     if (isZoomed(state.scale.value)) {
+      // Hold the zoom where it is, even halfway through an animation, and
+      // drag from there.
+      cancelAnimation(state.scale);
+      cancelAnimation(state.x);
+      cancelAnimation(state.y);
       mode.value = MODE_ZOOM;
     } else if (
       state.dismissEnabled.value &&
@@ -210,15 +237,27 @@ export function useGalleryGesture(
       mode.value = MODE_PAGE;
     }
 
-    // Start from where things are now, so the activation slop does not make
-    // the content jump.
+    // Start from where things are now, so neither the activation slop nor
+    // content caught past an edge in mid-animation makes anything jump.
+    const scroll = unrubberband(
+      state.scroll.value,
+      0,
+      maxScroll(),
+      state.width.value
+    );
+    const bounds = translateBounds(content(), container(), state.scale.value);
+
     startScroll.value =
-      mode.value === MODE_PAGE
-        ? state.scroll.value + translationX
-        : state.scroll.value;
-    startX.value = state.x.value - translationX;
-    startY.value = state.y.value - translationY;
+      mode.value === MODE_PAGE ? scroll + translationX : scroll;
+    startX.value =
+      unrubberband(state.x.value, -bounds.x, bounds.x, state.width.value) -
+      translationX;
+    startY.value =
+      unrubberband(state.y.value, -bounds.y, bounds.y, state.height.value) -
+      translationY;
     startPull.value = state.pullY.value - translationY;
+    outsideX.value = Math.abs(state.x.value) > bounds.x;
+    outsideY.value = Math.abs(state.y.value) > bounds.y;
   };
 
   const updatePan = (translationX: number, translationY: number) => {
@@ -234,22 +273,36 @@ export function useGalleryGesture(
       state.pullY.value = startPull.value + translationY;
     } else if (mode.value === MODE_ZOOM) {
       const bounds = translateBounds(content(), container(), state.scale.value);
-      // Dragging past the edge of a zoomed item scrolls the gallery.
-      const horizontal = splitOverflow(startX.value + translationX, bounds.x);
+      const x = startX.value + translationX;
+      const y = startY.value + translationY;
 
-      state.x.value = horizontal.value;
-      state.scroll.value = rubberband(
-        startScroll.value - horizontal.overflow,
-        0,
-        maxScroll(),
-        state.width.value
-      );
-      state.y.value = rubberband(
-        startY.value + translationY,
-        -bounds.y,
-        bounds.y,
-        state.height.value
-      );
+      if (outsideX.value && Math.abs(x) <= bounds.x) {
+        outsideX.value = false;
+      }
+      if (outsideY.value && Math.abs(y) <= bounds.y) {
+        outsideY.value = false;
+      }
+
+      if (outsideX.value) {
+        state.x.value = rubberband(x, -bounds.x, bounds.x, state.width.value);
+      } else {
+        // Dragging past the edge of a zoomed item scrolls the gallery.
+        const horizontal = splitOverflow(x, bounds.x);
+
+        state.x.value = horizontal.value;
+        state.scroll.value = rubberband(
+          startScroll.value - horizontal.overflow,
+          0,
+          maxScroll(),
+          state.width.value
+        );
+      }
+
+      // Like a native scroll view, an axis the item fits on does not move.
+      state.y.value =
+        outsideY.value || bounds.y > 0
+          ? rubberband(y, -bounds.y, bounds.y, state.height.value)
+          : clampSymmetric(y, bounds.y);
     }
   };
 
@@ -282,16 +335,8 @@ export function useGalleryGesture(
 
       const bounds = translateBounds(content(), container(), state.scale.value);
 
-      state.x.value = withDecay({
-        velocity: velocityX,
-        clamp: [-bounds.x, bounds.x],
-        rubberBandEffect: true,
-      });
-      state.y.value = withDecay({
-        velocity: velocityY,
-        clamp: [-bounds.y, bounds.y],
-        rubberBandEffect: true,
-      });
+      state.x.value = glide(state.x.value, velocityX, bounds.x);
+      state.y.value = glide(state.y.value, velocityY, bounds.y);
     }
   };
 
@@ -316,8 +361,35 @@ export function useGalleryGesture(
     },
   });
 
+  const startPinch = (
+    focalX: number,
+    focalY: number,
+    gestureScale: number,
+    pointers: number
+  ) => {
+    'worklet';
+    pinchStart.value = {
+      scale: state.scale.value,
+      x: state.x.value,
+      y: state.y.value,
+      focalX,
+      focalY,
+      gestureScale: gestureScale > 0 ? gestureScale : 1,
+      pointers,
+      touchChanges: touchChanges.value,
+    };
+  };
+
+  const countTouchChange = () => {
+    'worklet';
+    touchChanges.value += 1;
+  };
+
   const pinch = usePinchGesture({
     testID: 'gallery-pinch',
+    onTouchesDown: countTouchChange,
+    onTouchesUp: countTouchChange,
+    onTouchesCancel: countTouchChange,
     onActivate: (event) => {
       'worklet';
       if (
@@ -343,13 +415,12 @@ export function useGalleryGesture(
       cancelAnimation(state.scale);
       cancelAnimation(state.x);
       cancelAnimation(state.y);
-      pinchStart.value = {
-        scale: state.scale.value,
-        x: state.x.value,
-        y: state.y.value,
-        focalX: event.focalX,
-        focalY: event.focalY,
-      };
+      startPinch(
+        event.focalX,
+        event.focalY,
+        event.scale,
+        event.numberOfPointers
+      );
     },
     onUpdate: (event) => {
       'worklet';
@@ -357,12 +428,27 @@ export function useGalleryGesture(
         return;
       }
 
+      // When a finger lands or lifts, the focal point moves to the new centre
+      // of the fingers at once. Starting over from there keeps the content
+      // under the fingers instead of throwing it after the focal point.
+      if (
+        touchChanges.value !== pinchStart.value.touchChanges ||
+        event.numberOfPointers !== pinchStart.value.pointers
+      ) {
+        startPinch(
+          event.focalX,
+          event.focalY,
+          event.scale,
+          event.numberOfPointers
+        );
+      }
+
       const start = pinchStart.value;
       const next = pinchTransform({
         start: { scale: start.scale, x: start.x, y: start.y },
         startFocal: { x: start.focalX, y: start.focalY },
         focal: { x: event.focalX, y: event.focalY },
-        scaleChange: event.scale,
+        scaleChange: event.scale / start.gestureScale,
         container: container(),
         minScale: MIN_PINCH_SCALE,
         maxScale: state.maxScale.value,
