@@ -343,6 +343,68 @@ describe('pull to dismiss', () => {
     expect(zoomOf('b active').y).toBe(0);
   });
 
+  // Gesture Handler on Android measures the pan from where it activates, so the
+  // translation is zero there and only the velocity shows the direction.
+  it('dismisses after a pull that activates without translation', async () => {
+    const onDismiss = jest.fn();
+    await renderGallery({ onDismiss });
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        {
+          state: State.ACTIVE,
+          translationX: 0,
+          translationY: 0,
+          velocityX: 40,
+          velocityY: 600,
+        },
+        { translationX: 10, translationY: 200, velocityX: 0, velocityY: 0 },
+        {
+          state: State.END,
+          translationX: 10,
+          translationY: 200,
+          velocityX: 0,
+          velocityY: 0,
+        },
+      ]);
+    });
+    await settle();
+
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it('turns the page after a swipe that activates without translation', async () => {
+    const onDismiss = jest.fn();
+    const onIndexChange = jest.fn();
+    await renderGallery({ onDismiss, onIndexChange });
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        {
+          state: State.ACTIVE,
+          translationX: 0,
+          translationY: 0,
+          velocityX: -600,
+          velocityY: 60,
+        },
+        { translationX: -250, translationY: 20, velocityX: -1000 },
+        {
+          state: State.END,
+          translationX: -250,
+          translationY: 20,
+          velocityX: -1000,
+          velocityY: 0,
+        },
+      ]);
+    });
+    await settle();
+
+    expect(onIndexChange).toHaveBeenCalledWith(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+  });
+
   it('does nothing on a vertical drag when dismissing is off', async () => {
     const onIndexChange = jest.fn();
     await renderGallery({ onIndexChange });

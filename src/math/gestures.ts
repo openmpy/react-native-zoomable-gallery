@@ -18,6 +18,25 @@ export function detectAxis(x: number, y: number, verticalRatio?: number): Axis {
   return Math.abs(y) > ratio * Math.abs(x) ? 'vertical' : 'horizontal';
 }
 
+/**
+ * The axis a pan belongs to when it activates. Gesture Handler on Android
+ * measures a pan from where it activates, so the translation is zero there and
+ * the velocity shows the direction instead.
+ */
+export function panAxis(
+  translationX: number,
+  translationY: number,
+  velocityX: number,
+  velocityY: number
+): Axis {
+  'worklet';
+  if (translationX === 0 && translationY === 0) {
+    return detectAxis(velocityX, velocityY);
+  }
+
+  return detectAxis(translationX, translationY);
+}
+
 export type DismissThreshold = {
   /** Points the item must be pulled. */
   distance: number;

@@ -15,7 +15,7 @@ import {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { clamp, clampSymmetric, rubberband, unrubberband } from './math/clamp';
-import { detectAxis, dismissDirection, shouldDismiss } from './math/gestures';
+import { dismissDirection, panAxis, shouldDismiss } from './math/gestures';
 import { selectPage } from './math/paging';
 import {
   clampTransform,
@@ -217,7 +217,12 @@ export function useGalleryGesture(
     return withDecay({ velocity, clamp: [-bound, bound] });
   };
 
-  const beginPan = (translationX: number, translationY: number) => {
+  const beginPan = (
+    translationX: number,
+    translationY: number,
+    velocityX: number,
+    velocityY: number
+  ) => {
     'worklet';
     // Leave a dismissal running: cancelling it would never call onDismiss.
     if (state.dismissing.value || pinching.value || state.count.value === 0) {
@@ -242,7 +247,7 @@ export function useGalleryGesture(
     } else if (
       state.dismissEnabled.value &&
       state.scroll.value === restingScroll() &&
-      detectAxis(translationX, translationY) === 'vertical'
+      panAxis(translationX, translationY, velocityX, velocityY) === 'vertical'
     ) {
       mode.value = MODE_PULL;
       // Take over a pull that is springing back. Other drags let it finish.
@@ -360,7 +365,12 @@ export function useGalleryGesture(
     maxPointers: 1,
     onActivate: (event) => {
       'worklet';
-      beginPan(event.translationX, event.translationY);
+      beginPan(
+        event.translationX,
+        event.translationY,
+        event.velocityX,
+        event.velocityY
+      );
     },
     onUpdate: (event) => {
       'worklet';
