@@ -84,3 +84,30 @@ export function unrubberband(
 
   return value < min ? min - overshoot : max + overshoot;
 }
+
+/**
+ * How fast `rubberband` moves its result per unit of input when the result is
+ * `value`: 1 inside the range, less the further out it is. Turns the speed of a
+ * finger into the speed of the content under it.
+ */
+export function rubberbandSpeed(
+  value: number,
+  min: number,
+  max: number,
+  dimension: number,
+  coefficient?: number
+): number {
+  'worklet';
+  if (value >= min && value <= max) {
+    return 1;
+  }
+
+  if (dimension <= 0) {
+    return 0;
+  }
+
+  const c = coefficient ?? DEFAULT_RUBBERBAND_COEFFICIENT;
+  const resisted = Math.min(value < min ? min - value : value - max, dimension);
+
+  return c * (1 - resisted / dimension) ** 2;
+}

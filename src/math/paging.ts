@@ -3,46 +3,59 @@ import { clamp } from './clamp';
 /** Seconds of release velocity added to the position when choosing a page. */
 export const DEFAULT_PAGE_PROJECTION = 0.2;
 
+// The share of a page the release velocity must be worth to count as a swipe.
+const QUICK_SWIPE = 0.25;
+
 export type PageInput = {
-  /** Scroll position in points. Page `i` rests at `i * pageSize`. */
+  /** Scroll position in points. Page `n` rests at `n * pageSize`. */
   offset: number;
   /** Scroll velocity at release in points per second, positive toward later pages. */
   velocity: number;
-  /** The page the gallery rested on before the drag. */
-  index: number;
+  /** Where the drag began, in points. Defaults to where `page` rests. */
+  start?: number;
+  /** The page the gallery rested on, or was settling on, before the drag. */
+  page: number;
   /** Width of one page including the gap after it. */
   pageSize: number;
-  count: number;
+  first: number;
+  last: number;
   projection?: number;
 };
 
 /**
  * The page to settle on when a drag is released. The release velocity is
  * projected forward so a short, quick swipe turns the page. The result is at
- * most one page away from `index`, and the projection never carries the
- * gallery past the current page in the direction opposite to the drag.
+ * most one page away from `page`, and flinging against the drag never carries
+ * the gallery past the current page.
  */
 export function selectPage(input: PageInput): number {
   'worklet';
-  const { offset, velocity, index, pageSize, count } = input;
+  const { offset, velocity, page, pageSize, first, last } = input;
   const projection = input.projection ?? DEFAULT_PAGE_PROJECTION;
 
-  if (count <= 0 || pageSize <= 0) {
-    return 0;
+  if (pageSize <= 0) {
+    return page;
   }
 
-  const current = index * pageSize;
-  const moved = offset - current;
-  const projected = offset + velocity * projection;
+  const current = page * pageSize;
+  const moved = offset - (input.start ?? current);
   let point = offset;
 
-  if (moved > 0) {
-    point = Math.max(current, projected);
+  if (moved * velocity > 0) {
+    const thrown = velocity * projection;
+    // A quick swipe that catches a slide counts from the page the slide was
+    // going to, so two swipes in a row turn two pages.
+    const quick = Math.abs(thrown) > pageSize * QUICK_SWIPE;
+    const swiped = moved > 0 ? Math.max : Math.min;
+
+    point = (quick ? swiped(offset, current + moved) : offset) + thrown;
+  } else if (moved > 0) {
+    point = Math.max(Math.min(current, offset), offset + velocity * projection);
   } else if (moved < 0) {
-    point = Math.min(current, projected);
+    point = Math.min(Math.max(current, offset), offset + velocity * projection);
   }
 
-  const nearest = clamp(Math.round(point / pageSize), index - 1, index + 1);
+  const nearest = clamp(Math.round(point / pageSize), page - 1, page + 1);
 
-  return clamp(nearest, 0, count - 1);
+  return clamp(nearest, first, last);
 }

@@ -4,9 +4,10 @@ import { selectPage } from '../paging';
 
 const pageSize = 400;
 const base = {
-  index: 2,
+  page: 2,
   pageSize,
-  count: 5,
+  first: 0,
+  last: 4,
   velocity: 0,
   offset: 2 * pageSize,
 };
@@ -41,11 +42,11 @@ describe('selectPage', () => {
 
   it('stays within the first and last page', () => {
     expect(
-      selectPage({ ...base, index: 0, offset: -100, velocity: -3000 })
+      selectPage({ ...base, page: 0, offset: -100, velocity: -3000 })
     ).toBe(0);
-    expect(
-      selectPage({ ...base, index: 4, offset: 1700, velocity: 3000 })
-    ).toBe(4);
+    expect(selectPage({ ...base, page: 4, offset: 1700, velocity: 3000 })).toBe(
+      4
+    );
   });
 
   it('ignores velocity when the projection is zero', () => {
@@ -54,8 +55,47 @@ describe('selectPage', () => {
     ).toBe(2);
   });
 
-  it('returns the first page for an empty gallery', () => {
-    expect(selectPage({ ...base, count: 0 })).toBe(0);
-    expect(selectPage({ ...base, pageSize: 0 })).toBe(0);
+  it('stays on the page before the gallery has a size', () => {
+    expect(selectPage({ ...base, pageSize: 0 })).toBe(2);
+  });
+
+  it('works on pages before zero', () => {
+    const before = { ...base, page: -3, first: -4, last: -1 };
+
+    expect(selectPage({ ...before, offset: -1200 - 250 })).toBe(-4);
+    expect(selectPage({ ...before, offset: -1200 + 250 })).toBe(-2);
+  });
+
+  describe('when the drag caught a slide on its way to the page', () => {
+    const caught = { ...base, start: 800 - 60 };
+
+    it('goes on to the next page when flung the same way', () => {
+      expect(selectPage({ ...caught, offset: 800 - 20, velocity: 1500 })).toBe(
+        3
+      );
+    });
+
+    it('counts a quick swipe from the page the slide was going to', () => {
+      const early = { ...base, start: 800 - 200 };
+
+      expect(selectPage({ ...early, offset: 800 - 100, velocity: 1000 })).toBe(
+        3
+      );
+      expect(selectPage({ ...early, offset: 800 - 100, velocity: 100 })).toBe(
+        2
+      );
+    });
+
+    it('goes back when flung back', () => {
+      expect(
+        selectPage({ ...caught, offset: 800 - 100, velocity: -1500 })
+      ).toBe(1);
+    });
+
+    it('stays when flung against the drag', () => {
+      expect(selectPage({ ...caught, offset: 800 - 20, velocity: -3000 })).toBe(
+        2
+      );
+    });
   });
 });

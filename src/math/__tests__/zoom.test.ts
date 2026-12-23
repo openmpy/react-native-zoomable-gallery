@@ -7,8 +7,11 @@ import {
   doubleTapTransform,
   isZoomed,
   pinchTransform,
+  resistScale,
+  scaleAround,
   splitOverflow,
   translateBounds,
+  unresistScale,
 } from '../zoom';
 
 const container = { width: 400, height: 800 };
@@ -103,7 +106,6 @@ describe('pinchTransform', () => {
     focal: { x: 200, y: 400 },
     scaleChange: 2,
     container,
-    minScale: 1,
     maxScale: 4,
   };
 
@@ -156,9 +158,26 @@ describe('pinchTransform', () => {
     expectTransform(result, { scale: 2, x: 100, y: -10 });
   });
 
-  it('stays within the scale limits', () => {
-    expect(pinchTransform({ ...base, scaleChange: 10 }).scale).toBe(4);
-    expect(pinchTransform({ ...base, scaleChange: 0.2 }).scale).toBe(1);
+  it('resists past the scale limits instead of stopping there', () => {
+    const over = pinchTransform({ ...base, scaleChange: 6 }).scale;
+    const further = pinchTransform({ ...base, scaleChange: 10 }).scale;
+    const under = pinchTransform({ ...base, scaleChange: 0.5 }).scale;
+
+    expect(over).toBeGreaterThan(4);
+    expect(over).toBeLessThan(6);
+    expect(further).toBeGreaterThan(over);
+    expect(under).toBeLessThan(1);
+    expect(under).toBeGreaterThan(0.5);
+  });
+
+  it('carries on from a resisted scale without a jump', () => {
+    for (const scale of [0.7, 5]) {
+      const start = { scale, x: 0, y: 0 };
+
+      expect(
+        pinchTransform({ ...base, start, scaleChange: 1 }).scale
+      ).toBeCloseTo(scale);
+    }
   });
 
   it('keeps the anchor in place even when the scale hits a limit', () => {
@@ -174,6 +193,34 @@ describe('pinchTransform', () => {
 
     expect(landed.x).toBeCloseTo(startFocal.x);
     expect(landed.y).toBeCloseTo(startFocal.y);
+  });
+});
+
+describe('resistScale', () => {
+  it('leaves scales within the limits alone', () => {
+    expect(resistScale(1, 4)).toBe(1);
+    expect(resistScale(2.5, 4)).toBe(2.5);
+    expect(resistScale(4, 4)).toBe(4);
+  });
+
+  it('is undone by unresistScale', () => {
+    for (const scale of [0.3, 0.9, 1, 3, 4, 7]) {
+      expect(unresistScale(resistScale(scale, 4), 4)).toBeCloseTo(scale);
+    }
+  });
+});
+
+describe('scaleAround', () => {
+  it('keeps the point under the focal point in place', () => {
+    const start = { scale: 5, x: -300, y: 120 };
+    const focal = { x: 320, y: 150 };
+    const landed = project(
+      scaleAround(start, 4, focal, container),
+      unproject(start, focal)
+    );
+
+    expect(landed.x).toBeCloseTo(focal.x);
+    expect(landed.y).toBeCloseTo(focal.y);
   });
 });
 

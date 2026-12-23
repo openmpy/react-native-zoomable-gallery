@@ -16,7 +16,10 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
 } from 'react-native-reanimated';
-import { Gallery } from 'react-native-zoomable-gallery';
+import {
+  Gallery,
+  type GalleryRenderItemInfo,
+} from 'react-native-zoomable-gallery';
 
 type Photo = { kind: 'photo'; id: string; width: number; height: number };
 type Card = { kind: 'card'; id: string };
@@ -115,6 +118,29 @@ export default function App() {
   );
 }
 
+// Outside the component, so that turning a page or showing the controls does
+// not render the photos again.
+function keyOf(item: Item) {
+  return item.id;
+}
+
+function sizeOf(item: Item) {
+  return item.kind === 'photo'
+    ? { width: item.width, height: item.height }
+    : undefined;
+}
+
+function renderItem({ item }: GalleryRenderItemInfo<Item>) {
+  return item.kind === 'photo' ? (
+    <Image
+      source={{ uri: photoUri(item, item.width, item.height) }}
+      style={styles.fill}
+    />
+  ) : (
+    <CounterCard />
+  );
+}
+
 type ViewerProps = {
   items: Item[];
   initialIndex: number;
@@ -142,23 +168,10 @@ function Viewer({ items, initialIndex, onAddBefore, onClose }: ViewerProps) {
       <Animated.View style={[styles.backdrop, backdropStyle]} />
       <Gallery
         data={items}
-        keyExtractor={(item) => item.id}
+        keyExtractor={keyOf}
         initialIndex={initialIndex}
-        itemSize={(item) =>
-          item.kind === 'photo'
-            ? { width: item.width, height: item.height }
-            : undefined
-        }
-        renderItem={({ item }) =>
-          item.kind === 'photo' ? (
-            <Image
-              source={{ uri: photoUri(item, item.width, item.height) }}
-              style={styles.fill}
-            />
-          ) : (
-            <CounterCard />
-          )
-        }
+        itemSize={sizeOf}
+        renderItem={renderItem}
         gap={16}
         onIndexChange={setIndex}
         onTap={() => setShowControls((shown) => !shown)}
