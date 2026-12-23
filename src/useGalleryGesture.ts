@@ -19,7 +19,7 @@ import {
   unrubberband,
 } from './math/clamp';
 import { panAxis, shouldDismiss } from './math/gestures';
-import { selectPage } from './math/paging';
+import { selectPage, visiblePages } from './math/paging';
 import type { Point } from './math/types';
 import {
   doubleTapTransform,
@@ -29,7 +29,7 @@ import {
   translateBounds,
 } from './math/zoom';
 import {
-  clearZoom,
+  claimZoom,
   containerSize,
   contentSize,
   dismiss,
@@ -164,7 +164,12 @@ export function useGalleryGesture(
 
       cancelAnimation(state.scroll);
 
-      if (zoomed && remaining < INVISIBLE) {
+      if (remaining >= INVISIBLE) {
+        // The drag can go back past where the slide came from.
+        const { first, last } = visiblePages(state.scroll.value, size);
+
+        scheduleOnRN(callbacks.onSlideCatch, first - 1, last + 1);
+      } else if (zoomed) {
         // Otherwise the remainder would count as a drag past the edge.
         state.scroll.value = resting;
       }
@@ -437,11 +442,8 @@ export function useGalleryGesture(
           goToPage(state, callbacks, state.page.value, 0, true);
         }
 
-        if (state.zoomPage.value !== state.page.value) {
-          clearZoom(state, state.page.value);
-        } else {
-          holdZoom(state);
-        }
+        holdZoom(state);
+        claimZoom(state);
 
         startPinch(
           event.focalX,
@@ -514,9 +516,7 @@ export function useGalleryGesture(
           return;
         }
 
-        if (state.zoomPage.value !== state.page.value) {
-          clearZoom(state, state.page.value);
-        }
+        claimZoom(state);
 
         settleZoomTo(
           state,

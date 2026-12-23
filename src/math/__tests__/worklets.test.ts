@@ -70,6 +70,7 @@ describe('math worklets', () => {
       [200, 0, { distance: 300, velocity: 800 }],
     ],
     ['dismissDirection', gesturesModule.dismissDirection, [0, -100]],
+    ['visiblePages', pagingModule.visiblePages, [420, 400]],
     [
       'selectPage',
       pagingModule.selectPage,

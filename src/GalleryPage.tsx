@@ -42,21 +42,33 @@ function Page<T>({
   state,
   onMeasure,
 }: GalleryPageProps<T>) {
-  const { zoomPage, scale, x, y } = state;
+  const { zoomPage, leftZoom, scale, x, y } = state;
 
   // Translate, then scale around the center: a content point p lands at
   // p * scale + (x, y), as the zoom math expects.
-  const zoomStyle = useAnimatedStyle(() =>
-    zoomPage.value === page
+  const zoomStyle = useAnimatedStyle(() => {
+    if (zoomPage.value === page) {
+      return {
+        transform: [
+          { translateX: x.value },
+          { translateY: y.value },
+          { scale: scale.value },
+        ],
+      };
+    }
+
+    const kept = leftZoom.value;
+
+    return kept?.page === page
       ? {
           transform: [
-            { translateX: x.value },
-            { translateY: y.value },
-            { scale: scale.value },
+            { translateX: kept.x },
+            { translateY: kept.y },
+            { scale: kept.scale },
           ],
         }
-      : FIT
-  );
+      : FIT;
+  });
 
   const sized = fittedWidth !== undefined && fittedHeight !== undefined;
 

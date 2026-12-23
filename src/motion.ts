@@ -14,6 +14,7 @@ import {
   flingTarget,
   SETTLE_RATE,
 } from './math/motion';
+import { visiblePages } from './math/paging';
 import type { Point, Size, ZoomTransform } from './math/types';
 import { clampTransform, isZoomed, scaleAround } from './math/zoom';
 import type { GalleryState } from './state';
@@ -24,8 +25,11 @@ const DISMISS_DURATION = 220;
 const REST_SCALE = 0.0003;
 
 export type GalleryCallbacks = {
-  onPageChange: (page: number) => void;
-  /** The slide to a page has ended and the page before it is out of sight. */
+  /** `first` and `last` are the pages on screen as the gallery turns to `page`. */
+  onPageChange: (page: number, first: number, last: number) => void;
+  /** A drag caught a slide and may show the pages from `first` to `last`. */
+  onSlideCatch: (first: number, last: number) => void;
+  /** The slide to a page has ended and the other pages are out of sight. */
   onPageSettle: () => void;
   onTap: () => void;
   onDismiss: () => void;
@@ -114,10 +118,41 @@ export function holdZoom(state: GalleryState): void {
 export function clearZoom(state: GalleryState, page: number): void {
   'worklet';
   holdZoom(state);
+  state.leftZoom.value = null;
   state.zoomPage.value = page;
   state.scale.value = 1;
   state.x.value = 0;
   state.y.value = 0;
+}
+
+/**
+ * Moves the zoom to the current page while an item may still be sliding away.
+ * That item keeps its zoom, and gets it back if the gallery returns to it.
+ */
+export function claimZoom(state: GalleryState): void {
+  'worklet';
+  const page = state.page.value;
+
+  if (state.zoomPage.value === page) {
+    return;
+  }
+
+  const back = state.leftZoom.value;
+  const left = {
+    page: state.zoomPage.value,
+    scale: state.scale.value,
+    x: state.x.value,
+    y: state.y.value,
+  };
+
+  clearZoom(state, page);
+  state.leftZoom.value = left;
+
+  if (back?.page === page) {
+    state.scale.value = back.scale;
+    state.x.value = back.x;
+    state.y.value = back.y;
+  }
 }
 
 /**
@@ -163,8 +198,10 @@ export function goToPage(
 ): void {
   'worklet';
   if (target !== state.page.value) {
+    const { first, last } = visiblePages(state.scroll.value, pageSize(state));
+
     state.page.value = target;
-    scheduleOnRN(callbacks.onPageChange, target);
+    scheduleOnRN(callbacks.onPageChange, target, first, last);
   }
 
   // A drag that catches the slide cancels it. The item sliding away then keeps
@@ -176,9 +213,8 @@ export function goToPage(
       return;
     }
 
-    if (state.zoomPage.value !== state.page.value) {
-      clearZoom(state, state.page.value);
-    }
+    claimZoom(state);
+    state.leftZoom.value = null;
     scheduleOnRN(callbacks.onPageSettle);
   };
   const offset = target * pageSize(state);
