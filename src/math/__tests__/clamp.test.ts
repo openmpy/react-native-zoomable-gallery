@@ -1,6 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { clamp, clampSymmetric, rubberband, unrubberband } from '../clamp';
+import {
+  clamp,
+  clampSymmetric,
+  rubberband,
+  rubberbandSpeed,
+  unrubberband,
+} from '../clamp';
 
 describe('clamp', () => {
   it('keeps a value inside the range', () => {
@@ -79,5 +85,23 @@ describe('unrubberband', () => {
 
     expect(Number.isFinite(value)).toBe(true);
     expect(value).toBeGreaterThan(600);
+  });
+});
+
+describe('rubberbandSpeed', () => {
+  it('is the full speed inside the range', () => {
+    expect(rubberbandSpeed(50, 0, 100, 400)).toBe(1);
+  });
+
+  it.each([-250, -20, 130, 600])('matches how rubberband moves at %d', (at) => {
+    const step = 0.001;
+    const value = rubberband(at, 0, 100, 400);
+    const moved = rubberband(at + step, 0, 100, 400) - value;
+
+    expect(rubberbandSpeed(value, 0, 100, 400)).toBeCloseTo(moved / step, 4);
+  });
+
+  it('is still when there is no dimension to stretch into', () => {
+    expect(rubberbandSpeed(150, 0, 100, 0)).toBe(0);
   });
 });

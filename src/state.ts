@@ -5,21 +5,34 @@ import { useMemo } from 'react';
 export const DEFAULT_MAX_SCALE = 4;
 export const DEFAULT_DOUBLE_TAP_SCALE = 2.5;
 
-/** Shared values the gestures, the items and the component all read. */
+/**
+ * Shared values the gestures, the items and the component all read.
+ *
+ * The UI thread counts in pages rather than indexes. A page is a fixed place on
+ * the track, and an item keeps its page when items are added or removed before
+ * it. So a changed list never moves what is on screen, and nothing has to be
+ * moved back in the same frame.
+ *
+ * An animated style runs whenever any shared value it captures changes, and it
+ * captures every one in this object if it captures the object. Styles take the
+ * values they need instead.
+ */
 export type GalleryState = {
   width: SharedValue<number>;
   height: SharedValue<number>;
   gap: SharedValue<number>;
-  count: SharedValue<number>;
-  /** Scroll position in points. Item `i` rests at `i * (width + gap)`. */
+  /** The pages of the first and the last item. `last < first` when empty. */
+  firstPage: SharedValue<number>;
+  lastPage: SharedValue<number>;
+  /** Scroll position in points. Page `n` rests at `n * (width + gap)`. */
   scroll: SharedValue<number>;
-  /** The item the gallery is on or settling on. */
-  index: SharedValue<number>;
+  /** The page the gallery is on or settling on. */
+  page: SharedValue<number>;
   /**
-   * The item the zoom transform applies to. It lags behind `index` until the
-   * page animation ends, so a zoomed item keeps its zoom while it slides away.
+   * The page the zoom transform applies to. It lags behind `page` until the
+   * slide ends, so a zoomed item keeps its zoom while it slides away.
    */
-  zoomIndex: SharedValue<number>;
+  zoomPage: SharedValue<number>;
   scale: SharedValue<number>;
   x: SharedValue<number>;
   y: SharedValue<number>;
@@ -35,14 +48,15 @@ export type GalleryState = {
   dismissVelocity: SharedValue<number>;
 };
 
-export function useGalleryState(initialIndex: number): GalleryState {
+export function useGalleryState(): GalleryState {
   const width = useSharedValue(0);
   const height = useSharedValue(0);
   const gap = useSharedValue(0);
-  const count = useSharedValue(0);
+  const firstPage = useSharedValue(0);
+  const lastPage = useSharedValue(-1);
   const scroll = useSharedValue(0);
-  const index = useSharedValue(initialIndex);
-  const zoomIndex = useSharedValue(initialIndex);
+  const page = useSharedValue(0);
+  const zoomPage = useSharedValue(0);
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -63,10 +77,11 @@ export function useGalleryState(initialIndex: number): GalleryState {
       width,
       height,
       gap,
-      count,
+      firstPage,
+      lastPage,
       scroll,
-      index,
-      zoomIndex,
+      page,
+      zoomPage,
       scale,
       x,
       y,
@@ -84,10 +99,11 @@ export function useGalleryState(initialIndex: number): GalleryState {
       width,
       height,
       gap,
-      count,
+      firstPage,
+      lastPage,
       scroll,
-      index,
-      zoomIndex,
+      page,
+      zoomPage,
       scale,
       x,
       y,
@@ -102,9 +118,4 @@ export function useGalleryState(initialIndex: number): GalleryState {
       dismissVelocity,
     ]
   );
-}
-
-export function pageSize(state: GalleryState): number {
-  'worklet';
-  return state.width.value + state.gap.value;
 }

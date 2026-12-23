@@ -15,12 +15,17 @@ export type GalleryRenderItemInfo<T> = {
 };
 
 export type GalleryRef = {
+  /** Slides straight to a far item, without passing the items in between. */
   scrollToIndex: (index: number, options?: { animated?: boolean }) => void;
   resetZoom: (options?: { animated?: boolean }) => void;
 };
 
 export type GalleryProps<T> = {
   data: readonly T[];
+  /**
+   * Renders an item. Keep it stable between renders: a new function renders
+   * every item on screen again.
+   */
   renderItem: (info: GalleryRenderItemInfo<T>) => ReactElement | null;
   /**
    * A stable key for each item. Items with the same key are never remounted,
@@ -42,12 +47,15 @@ export type GalleryProps<T> = {
   maxScale?: number;
   /** The scale a double tap zooms in to. Defaults to 2.5. */
   doubleTapScale?: number;
-  /** Space between items in points. Defaults to 0. */
+  /** Space between items in points, rounded to whole pixels. Defaults to 0. */
   gap?: number;
   /** How many items to keep rendered on each side of the current one. Defaults to 1. */
   windowSize?: number;
   onIndexChange?: (index: number) => void;
-  /** Called on a single tap, after the double tap has had time to fail. */
+  /**
+   * Called on a single tap, after the double tap has had time to fail. A tap
+   * that stops a gliding item does not count.
+   */
   onTap?: (index: number) => void;
   /**
    * Called after a vertical pull dismisses the gallery and the item has left

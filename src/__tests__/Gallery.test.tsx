@@ -8,7 +8,7 @@ import {
 } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { createRef } from 'react';
-import { Text } from 'react-native';
+import { StyleSheet, Text } from 'react-native';
 import { GestureHandlerRootView, State } from 'react-native-gesture-handler';
 import {
   fireGestureHandler,
@@ -117,6 +117,24 @@ async function tap(testID: 'gallery-tap' | 'gallery-double-tap') {
   await settle();
 }
 
+// Like `drag`, but does not wait for what the release sets off.
+async function release({ x = 0, y = 0, velocityX = 0, velocityY = 0 }: Drag) {
+  await act(async () => {
+    fireGestureHandler(getByGestureTestId('gallery-pan'), [
+      { state: State.BEGAN, translationX: 0, translationY: 0 },
+      { state: State.ACTIVE, translationX: 0, translationY: 0 },
+      { translationX: x, translationY: y, velocityX, velocityY },
+      {
+        state: State.END,
+        translationX: x,
+        translationY: y,
+        velocityX,
+        velocityY,
+      },
+    ]);
+  });
+}
+
 type Transform = { x: number; y: number; scale: number };
 
 // Text > measure view > zoom view. Items off screen are hidden from
@@ -139,15 +157,30 @@ function zoomOf(label: string): Transform {
   };
 }
 
-// Text > measure view > zoom view > page.
+// Text > measure view > zoom view > page > track. Where the page is on screen.
 function pageOffsetOf(label: string): number {
   const page = screen.getByText(label, { includeHiddenElements: true }).parent
     ?.parent?.parent;
-  const { transform } = animatedStyle(page) as {
-    transform: [{ translateX: number }];
+  const track = page?.parent;
+  const { left } = StyleSheet.flatten(page?.props.style) as { left: number };
+  const { left: start, width } = StyleSheet.flatten(track?.props.style) as {
+    left: number;
+    width: number;
   };
 
-  return transform[0].translateX;
+  // Accessibility tools take what sticks out of its parent for off screen.
+  expect(left).toBeGreaterThanOrEqual(0);
+  expect(left + WIDTH).toBeLessThanOrEqual(width);
+
+  return start + left + trackOf(track).x;
+}
+
+function trackOf(track: unknown): { x: number; y: number } {
+  const { transform } = animatedStyle(track) as {
+    transform: [{ translateX: number }, { translateY: number }];
+  };
+
+  return { x: transform[0].translateX, y: transform[1].translateY };
 }
 
 async function advance(ms: number) {
@@ -216,14 +249,8 @@ describe('paging', () => {
       jest.advanceTimersByTime(50);
     });
 
-    // Text > measure view > zoom view > page.
-    const page = screen.getByText('b active').parent?.parent?.parent;
-    const { transform } = animatedStyle(page) as {
-      transform: [{ translateX: number }];
-    };
-
-    expect(transform[0].translateX).toBeGreaterThan(0);
-    expect(transform[0].translateX).toBeLessThan(WIDTH - 240);
+    expect(pageOffsetOf('b active')).toBeGreaterThan(0);
+    expect(pageOffsetOf('b active')).toBeLessThan(WIDTH - 240);
   });
 
   it('springs back after a short, slow drag', async () => {
@@ -275,6 +302,187 @@ describe('paging', () => {
     await settle();
 
     expect(onIndexChange).toHaveBeenCalledWith(2);
+  });
+});
+
+describe('scrolling to a far index', () => {
+  const data = Array.from({ length: 60 }, (_, index) => `item ${index}`);
+
+  it('slides straight there, without the items in between', async () => {
+    const onIndexChange = jest.fn();
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, onIndexChange, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(30);
+    });
+    await advance(100);
+
+    // Side by side, whatever the distance between them in the list.
+    const leaving = pageOffsetOf('item 0');
+    expect(leaving).toBeLessThan(0);
+    expect(leaving).toBeGreaterThan(-WIDTH);
+    expect(pageOffsetOf('item 30 active')).toBeCloseTo(leaving + WIDTH);
+    expect(
+      screen.queryByText('item 29', { includeHiddenElements: true })
+    ).toBeNull();
+
+    await settle();
+
+    expect(pageOffsetOf('item 30 active')).toBe(0);
+    expect(pageOffsetOf('item 29')).toBe(-WIDTH);
+    expect(pageOffsetOf('item 31')).toBe(WIDTH);
+    expect(
+      screen.queryByText('item 0', { includeHiddenElements: true })
+    ).toBeNull();
+    expect(onIndexChange.mock.calls).toEqual([[30]]);
+  });
+
+  it('goes back to the item it left when the slide is dragged back', async () => {
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, initialIndex: 5, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(30);
+    });
+    await advance(60);
+    await drag({ x: 200, velocityX: 1000 });
+
+    expect(pageOffsetOf('item 5 active')).toBe(0);
+    expect(pageOffsetOf('item 4')).toBe(-WIDTH);
+    expect(pageOffsetOf('item 6')).toBe(WIDTH);
+  });
+
+  it('replaces the item on screen when not animated', async () => {
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(30, { animated: false });
+    });
+    await advance(16);
+
+    expect(pageOffsetOf('item 30 active')).toBe(0);
+    expect(pageOffsetOf('item 31')).toBe(WIDTH);
+  });
+
+  it('keeps items in place through many pages in both directions', async () => {
+    await renderGallery({ data, initialIndex: 5 });
+
+    for (let index = 6; index <= 30; index++) {
+      await drag({ x: -250, velocityX: -1000 });
+      expect(pageOffsetOf(`item ${index} active`)).toBe(0);
+    }
+    for (let index = 29; index >= 0; index--) {
+      await drag({ x: 250, velocityX: 1000 });
+      expect(pageOffsetOf(`item ${index} active`)).toBe(0);
+    }
+  });
+});
+
+describe('motion', () => {
+  it('turns another page when swiped again in the middle of a slide', async () => {
+    await renderGallery();
+
+    await release({ x: -100, velocityX: -1000 });
+    await advance(60);
+    expect(pageOffsetOf('a')).toBeGreaterThan(-WIDTH);
+    await drag({ x: -100, velocityX: -1000 });
+
+    expect(screen.getByText('c active')).toBeTruthy();
+  });
+
+  it('carries a short pull on for a moment before it comes back', async () => {
+    await renderGallery({ onDismiss: jest.fn() });
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0, translationY: 0 },
+        { state: State.ACTIVE, translationX: 0, translationY: 10 },
+        { translationX: 0, translationY: 60, velocityY: 700 },
+        { state: State.END, translationX: 0, translationY: 60, velocityY: 700 },
+      ]);
+    });
+    const track = screen.getByText('a active').parent?.parent?.parent?.parent;
+    const letGo = trackOf(track).y;
+    await advance(32);
+
+    expect(trackOf(track).y).toBeGreaterThan(letGo);
+
+    await settle();
+
+    expect(trackOf(track).y).toBe(0);
+  });
+
+  it('stops a glide when a finger is put down, without a tap', async () => {
+    const onTap = jest.fn();
+    await renderGallery({ onTap });
+    await tap('gallery-double-tap');
+
+    await release({ x: 20, velocityX: 600 });
+    await advance(100);
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0 },
+        { state: State.FAILED, translationX: 0 },
+      ]);
+    });
+    const { x } = zoomOf('a active');
+    await advance(300);
+
+    expect(x).toBeGreaterThan(20);
+    expect(zoomOf('a active').x).toBe(x);
+
+    await tap('gallery-tap');
+    expect(onTap).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0 },
+        { state: State.FAILED, translationX: 0 },
+      ]);
+    });
+    await tap('gallery-tap');
+    expect(onTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a tap once a glide has come to rest', async () => {
+    const onTap = jest.fn();
+    await renderGallery({ onTap });
+    await tap('gallery-double-tap');
+
+    await drag({ x: 60, velocityX: 600 });
+    await advance(3000);
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pan'), [
+        { state: State.BEGAN, translationX: 0 },
+        { state: State.FAILED, translationX: 0 },
+      ]);
+    });
+    await tap('gallery-tap');
+
+    expect(onTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('resists a pinch past the largest scale and returns to it', async () => {
+    await renderGallery();
+    const focal = { focalX: WIDTH / 2, focalY: HEIGHT / 2 };
+
+    await act(async () => {
+      fireGestureHandler(getByGestureTestId('gallery-pinch'), [
+        { state: State.BEGAN, scale: 1, ...focal },
+        { state: State.ACTIVE, scale: 1, ...focal },
+        { scale: 8, ...focal },
+      ]);
+    });
+    await advance(16);
+
+    expect(zoomOf('a active').scale).toBeGreaterThan(4);
+    expect(zoomOf('a active').scale).toBeLessThan(8);
+
+    await pinch(8);
+
+    expect(zoomOf('a active').scale).toBe(4);
   });
 });
 
@@ -681,7 +889,58 @@ describe('taps', () => {
   });
 });
 
+describe('rendering again', () => {
+  it('leaves the items alone when nothing about them changed', async () => {
+    const data = ['a', 'b', 'c'];
+    const keyExtractor = (item: string) => item;
+    const renderItem = jest.fn(({ item }: { item: string }) => (
+      <Text>{item}</Text>
+    ));
+    const view = await renderGallery({ data, keyExtractor, renderItem });
+    renderItem.mockClear();
+
+    await view.rerender(
+      element({ data, keyExtractor, renderItem, onTap: () => {} })
+    );
+
+    expect(renderItem).not.toHaveBeenCalled();
+  });
+
+  it('renders only what a page turn changes', async () => {
+    const data = ['a', 'b', 'c', 'd', 'e', 'f'];
+    const renderItem = jest.fn(({ item }: { item: string }) => (
+      <Text>{item}</Text>
+    ));
+    await renderGallery({ data, renderItem, initialIndex: 1 });
+    renderItem.mockClear();
+
+    await drag({ x: -250, velocityX: -1000 });
+
+    // The item that left, the one that arrived and the new neighbour.
+    expect(renderItem.mock.calls.map(([info]) => info.item)).toEqual([
+      'b',
+      'c',
+      'd',
+    ]);
+  });
+});
+
 describe('data changes', () => {
+  it('does not move the screen when the list changes during a slide', async () => {
+    const view = await renderGallery({ initialIndex: 1 });
+
+    await release({ x: -100, velocityX: -1000 });
+    await advance(60);
+    const before = pageOffsetOf('c active');
+    await view.rerender(element({ data: ['y', 'z', 'a', 'b', 'c'] }));
+
+    expect(before).toBeGreaterThan(0);
+    expect(pageOffsetOf('c active')).toBe(before);
+
+    await settle();
+    expect(pageOffsetOf('c active')).toBe(0);
+  });
+
   it('stays on the same item when items are added before it', async () => {
     const onIndexChange = jest.fn();
     const view = await renderGallery({ onIndexChange, initialIndex: 1 });

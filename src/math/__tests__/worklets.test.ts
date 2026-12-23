@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import * as clampModule from '../clamp';
 import * as gesturesModule from '../gestures';
+import * as motionModule from '../motion';
 import * as pagingModule from '../paging';
 import * as zoomModule from '../zoom';
 
@@ -34,6 +35,7 @@ function onUIRuntime(worklet: Worklet): (...args: unknown[]) => unknown {
 const modules = {
   clamp: clampModule,
   gestures: gesturesModule,
+  motion: motionModule,
   paging: pagingModule,
   zoom: zoomModule,
 };
@@ -57,6 +59,7 @@ describe('math worklets', () => {
     ['clampSymmetric', clampModule.clampSymmetric, [-50, 20]],
     ['rubberband', clampModule.rubberband, [500, 0, 400, 400]],
     ['unrubberband', clampModule.unrubberband, [500, 0, 400, 400]],
+    ['rubberbandSpeed', clampModule.rubberbandSpeed, [500, 0, 400, 400]],
     ['detectAxis', gesturesModule.detectAxis, [10, 20]],
     ['detectAxis with a ratio', gesturesModule.detectAxis, [10, 20, 3]],
     ['panAxis', gesturesModule.panAxis, [0, 0, 40, 600]],
@@ -70,7 +73,16 @@ describe('math worklets', () => {
     [
       'selectPage',
       pagingModule.selectPage,
-      [{ offset: 120, velocity: 1000, index: 0, pageSize: 400, count: 3 }],
+      [
+        {
+          offset: 120,
+          velocity: 1000,
+          page: 0,
+          pageSize: 400,
+          first: 0,
+          last: 2,
+        },
+      ],
     ],
     [
       'containSize',
@@ -83,6 +95,22 @@ describe('math worklets', () => {
       zoomModule.clampTransform,
       [{ scale: 2.5, x: 900, y: 10 }, content, container],
     ],
+    ['settleStart', motionModule.settleStart, [200, -9000, 18]],
+    [
+      'settleStep',
+      motionModule.settleStep,
+      [{ offset: 200, velocity: -900 }, 18, 0.016],
+    ],
+    ['flingTarget', motionModule.flingTarget, [100, 3000, 300]],
+    ['exitMotion', motionModule.exitMotion, [600, 1500, 220]],
+    ['exitProgress', motionModule.exitProgress, [0.5, 0.3]],
+    ['resistScale', zoomModule.resistScale, [6, 4]],
+    ['unresistScale', zoomModule.unresistScale, [0.8, 4]],
+    [
+      'scaleAround',
+      zoomModule.scaleAround,
+      [{ scale: 2, x: 0, y: 0 }, 1, { x: 100, y: 300 }, container],
+    ],
     ['isZoomed', zoomModule.isZoomed, [1.5]],
     [
       'pinchTransform',
@@ -94,7 +122,6 @@ describe('math worklets', () => {
           focal: { x: 120, y: 320 },
           scaleChange: 2,
           container,
-          minScale: 0.8,
           maxScale: 4,
         },
       ],

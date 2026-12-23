@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -6,30 +7,54 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactElement,
 } from 'react';
-import { type LayoutChangeEvent, StyleSheet, View } from 'react-native';
-import { GestureDetector } from 'react-native-gesture-handler';
-import Animated, {
-  cancelAnimation,
-  useAnimatedReaction,
-  useAnimatedStyle,
-} from 'react-native-reanimated';
+import { type LayoutChangeEvent, PixelRatio } from 'react-native';
 import { scheduleOnUI } from 'react-native-worklets';
 
+import { GalleryPage } from './GalleryPage';
+import {
+  GallerySurface,
+  PullMirror,
+  type TrackContent,
+  TrackContext,
+} from './GallerySurface';
 import { clamp } from './math/clamp';
 import { DEFAULT_DISMISS_THRESHOLD } from './math/gestures';
 import type { Size } from './math/types';
 import { containSize } from './math/zoom';
 import {
+  clearZoom,
+  type GalleryCallbacks,
+  goToPage,
+  settleZoomTo,
+} from './motion';
+import {
   DEFAULT_DOUBLE_TAP_SCALE,
   DEFAULT_MAX_SCALE,
-  type GalleryState,
-  pageSize,
   useGalleryState,
 } from './state';
-import type { GalleryProps, GalleryRenderItemInfo } from './types';
-import { useGalleryGesture } from './useGalleryGesture';
+import type { GalleryProps } from './types';
+
+// Pages per block of the track. The pages only take new places in it when the
+// gallery moves on to another block.
+const TRACK_BLOCK = 20;
+
+/** An item that is not next to the current one but slides away as if it were. */
+type LeavingItem<T> = {
+  item: T;
+  key: string;
+  index: number;
+  page: number;
+};
+
+/** What the gallery shows. Item `i` is on page `i - offset`. */
+type Position<T> = {
+  index: number;
+  offset: number;
+  /** The key of the current item, or undefined while the list is empty. */
+  key: string | undefined;
+  leaving: LeavingItem<T> | null;
+};
 
 function defaultKeyExtractor(_item: unknown, index: number): string {
   return String(index);
@@ -37,6 +62,28 @@ function defaultKeyExtractor(_item: unknown, index: number): string {
 
 function clampIndex(index: number, count: number): number {
   return count === 0 ? 0 : clamp(Math.round(index), 0, count - 1);
+}
+
+/** Looks around `near` first, because a changed list has mostly moved a little. */
+function findKey<T>(
+  data: readonly T[],
+  keyExtractor: (item: T, index: number) => string,
+  key: string,
+  near: number
+): number {
+  for (let distance = 0; distance < data.length; distance++) {
+    for (const index of [near - distance, near + distance]) {
+      if (
+        index >= 0 &&
+        index < data.length &&
+        keyExtractor(data[index] as T, index) === key
+      ) {
+        return index;
+      }
+    }
+  }
+
+  return -1;
 }
 
 export function Gallery<T>({
@@ -47,7 +94,7 @@ export function Gallery<T>({
   itemSize,
   maxScale = DEFAULT_MAX_SCALE,
   doubleTapScale = DEFAULT_DOUBLE_TAP_SCALE,
-  gap = 0,
+  gap: requestedGap = 0,
   windowSize = 1,
   onIndexChange,
   onTap,
@@ -58,188 +105,277 @@ export function Gallery<T>({
   testID,
   ref,
 }: GalleryProps<T>) {
-  const [startIndex] = useState(() => clampIndex(initialIndex, data.length));
-  const state = useGalleryState(startIndex);
+  const state = useGalleryState();
+  // On whole pixels, so that a page at rest is not drawn between two of them.
+  const gap = PixelRatio.roundToNearestPixel(requestedGap);
   const [layout, setLayout] = useState<Size | null>(null);
 
-  const keys = data.map((item, itemIndex) => keyExtractor(item, itemIndex));
-  const keysSignature = keys.join('\u0000');
+  const keyAt = (index: number): string | undefined =>
+    index < data.length ? keyExtractor(data[index] as T, index) : undefined;
+
+  const [stored, setPosition] = useState<Position<T>>(() => {
+    const index = clampIndex(initialIndex, data.length);
+
+    return { index, offset: index, key: keyAt(index), leaving: null };
+  });
 
   // When the list changes, stay on the item that was showing. Working this out
-  // during render keeps the wrong item from flashing for a frame.
-  const [tracked, setTracked] = useState({
-    keys,
-    signature: keysSignature,
-    index: startIndex,
-  });
-  let index = tracked.index;
+  // during render keeps the wrong item from flashing for a frame. The current
+  // item also keeps its page, so nothing on screen moves.
+  let position = stored;
 
-  if (tracked.signature !== keysSignature) {
-    const found = keys.indexOf(tracked.keys[tracked.index] ?? '');
-    index = found >= 0 ? found : clampIndex(tracked.index, keys.length);
-    setTracked({ keys, signature: keysSignature, index });
+  if (keyAt(stored.index) !== stored.key) {
+    const found =
+      stored.key === undefined
+        ? -1
+        : findKey(data, keyExtractor, stored.key, stored.index);
+    const index = found >= 0 ? found : clampIndex(stored.index, data.length);
+
+    position = {
+      index,
+      offset: stored.offset + index - stored.index,
+      key: keyAt(index),
+      leaving: null,
+    };
+    setPosition(position);
   }
 
-  const indexRef = useRef(startIndex);
-  const keysRef = useRef(keys);
-  const activeKeyRef = useRef(keys[startIndex]);
+  // Where the gallery last moved to. Ahead of `position` until React renders it,
+  // and behind it only when a changed list moved the current item.
+  const positionRef = useRef(position);
+  // A page to slide to once the item on it has been rendered.
+  const slideRef = useRef<number | null>(null);
   const layoutRef = useRef<Size | null>(null);
+  // Sizes of the items that size themselves.
   const measuredRef = useRef(new Map<string, Size>());
-  const propsRef = useRef({
+  const props = {
     data,
+    keyExtractor,
     itemSize,
-    gap,
     onIndexChange,
     onTap,
     onDismiss,
-  });
-  propsRef.current = { data, itemSize, gap, onIndexChange, onTap, onDismiss };
-
-  // Worked out from props and layout rather than from shared values: a shared
-  // value read here may not yet hold what was just written to it.
-  const restingScrollAt = useCallback(
-    (target: number) =>
-      target * ((layoutRef.current?.width ?? 0) + propsRef.current.gap),
-    []
-  );
+  };
+  const propsRef = useRef(props);
+  propsRef.current = props;
 
   const applyContentSize = useCallback(() => {
     const container = layoutRef.current;
-    const current = indexRef.current;
+    const { index, key } = positionRef.current;
     const { data: items, itemSize: sizeOf } = propsRef.current;
-    const item = items[current];
 
-    if (!container || item === undefined) {
+    if (!container || key === undefined || index >= items.length) {
       return;
     }
 
-    const intrinsic = sizeOf?.(item, current);
+    const intrinsic = sizeOf?.(items[index] as T, index);
     const size = intrinsic
       ? containSize(intrinsic, container)
-      : (measuredRef.current.get(keysRef.current[current] ?? '') ?? container);
+      : (measuredRef.current.get(key) ?? container);
 
     state.contentWidth.value = size.width;
     state.contentHeight.value = size.height;
   }, [state]);
 
-  const handleIndexChange = useCallback(
-    (next: number) => {
-      indexRef.current = next;
-      activeKeyRef.current = keysRef.current[next];
-      setTracked((current) => ({ ...current, index: next }));
+  const moveTo = useCallback(
+    (next: Omit<Position<T>, 'key'>) => {
+      const previous = positionRef.current;
+      const { data: items, keyExtractor: keyOf } = propsRef.current;
+
+      positionRef.current = {
+        ...next,
+        key: keyOf(items[next.index] as T, next.index),
+      };
+      setPosition(positionRef.current);
       applyContentSize();
-      propsRef.current.onIndexChange?.(next);
+
+      if (next.index !== previous.index) {
+        propsRef.current.onIndexChange?.(next.index);
+      }
     },
     [applyContentSize]
   );
 
-  const callbacks = useMemo(
+  const callbacks = useMemo<GalleryCallbacks>(
     () => ({
-      onIndexChange: handleIndexChange,
-      onTap: (tapped: number) => propsRef.current.onTap?.(tapped),
+      onPageChange: (page) => {
+        const { index, offset, leaving } = positionRef.current;
+
+        // Caught and dragged back before it was gone: it is current again, and
+        // the items around it are its own neighbours.
+        if (leaving?.page === page) {
+          moveTo({
+            index: leaving.index,
+            offset: leaving.index - page,
+            leaving: null,
+          });
+          return;
+        }
+
+        const next = page + offset;
+
+        if (
+          next !== index &&
+          next >= 0 &&
+          next < propsRef.current.data.length
+        ) {
+          moveTo({ index: next, offset, leaving });
+        }
+      },
+      onPageSettle: () => {
+        const { leaving, ...rest } = positionRef.current;
+
+        if (leaving) {
+          moveTo({ ...rest, leaving: null });
+        }
+      },
+      onTap: () => propsRef.current.onTap?.(positionRef.current.index),
       onDismiss: () => propsRef.current.onDismiss?.(),
     }),
-    [handleIndexChange]
+    [moveTo]
   );
 
-  const { gesture, goToPage, resetZoom } = useGalleryGesture(state, callbacks);
+  const dismissEnabled = onDismiss !== undefined;
+  const { distance, velocity } = dismissThreshold;
 
   useEffect(() => {
     state.maxScale.value = maxScale;
     state.doubleTapScale.value = doubleTapScale;
-    state.dismissEnabled.value = onDismiss !== undefined;
-    state.dismissDistance.value = dismissThreshold.distance;
-    state.dismissVelocity.value = dismissThreshold.velocity;
-  }, [
-    state,
-    maxScale,
-    doubleTapScale,
-    onDismiss,
-    dismissThreshold.distance,
-    dismissThreshold.velocity,
-  ]);
+    state.dismissEnabled.value = dismissEnabled;
+    state.dismissDistance.value = distance;
+    state.dismissVelocity.value = velocity;
+  }, [state, maxScale, doubleTapScale, dismissEnabled, distance, velocity]);
 
-  useEffect(() => {
-    state.gap.value = gap;
-    cancelAnimation(state.scroll);
-    state.scroll.value = restingScrollAt(indexRef.current);
-  }, [state, gap, restingScrollAt]);
+  // Runs after the pages took their new places, so both reach the screen
+  // together.
+  useLayoutEffect(() => {
+    if (!layout) {
+      return;
+    }
+
+    scheduleOnUI(
+      (size: Size, space: number) => {
+        'worklet';
+        const resized =
+          state.width.value !== size.width ||
+          state.height.value !== size.height;
+
+        state.width.value = size.width;
+        state.height.value = size.height;
+        state.gap.value = space;
+        goToPage(state, callbacks, state.page.value, 0, false);
+
+        if (resized) {
+          clearZoom(state, state.page.value);
+        }
+      },
+      layout,
+      gap
+    );
+    applyContentSize();
+  }, [state, callbacks, layout, gap, applyContentSize]);
 
   useEffect(() => {
     applyContentSize();
   }, [applyContentSize, itemSize]);
 
+  const count = data.length;
+
   useLayoutEffect(() => {
-    const previousIndex = indexRef.current;
-    const previousKey = keysRef.current[previousIndex];
+    const previous = positionRef.current;
+    const { index, offset, key } = position;
 
-    keysRef.current = keys;
-    indexRef.current = index;
-    activeKeyRef.current = keys[index];
-    state.count.value = keys.length;
+    positionRef.current = position;
+    state.firstPage.value = -offset;
+    state.lastPage.value = count - 1 - offset;
 
-    for (const key of measuredRef.current.keys()) {
-      if (!keys.includes(key)) {
-        measuredRef.current.delete(key);
-      }
+    if (slideRef.current !== null) {
+      scheduleOnUI(
+        goToPage,
+        state,
+        callbacks,
+        slideRef.current,
+        undefined,
+        true
+      );
+      slideRef.current = null;
     }
 
-    if (keys.length === 0) {
+    // The gallery moved here itself, so everything has been told already.
+    if (position === previous || count === 0) {
       return;
     }
 
-    cancelAnimation(state.scroll);
-    state.scroll.value = restingScrollAt(index);
-    state.index.value = index;
-
-    if (keys[index] === previousKey) {
-      // Same item, maybe at a new position: keep its zoom.
-      state.zoomIndex.value = index;
-    } else {
-      scheduleOnUI(resetZoom, index, false);
+    if (key !== previous.key) {
+      // Another item took this page.
+      scheduleOnUI(clearZoom, state, index - offset);
     }
 
     applyContentSize();
 
-    if (index !== previousIndex) {
+    if (index !== previous.index) {
       propsRef.current.onIndexChange?.(index);
     }
-    // The signature changes exactly when the keys do, and the index is
-    // worked out from them.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [keysSignature]);
-
-  useAnimatedReaction(
-    () => state.pullY.value,
-    (value) => {
-      if (pullOffset) {
-        pullOffset.value = value;
-      }
-    }
-  );
+  }, [state, callbacks, position, count, applyContentSize]);
 
   useImperativeHandle(
     ref,
     () => ({
       scrollToIndex(target, options) {
-        const count = propsRef.current.data.length;
+        const { data: items } = propsRef.current;
+        const { index, offset, key } = positionRef.current;
 
-        if (count > 0) {
-          scheduleOnUI(
-            goToPage,
-            clampIndex(target, count),
-            options?.animated ?? true
-          );
+        if (items.length === 0 || key === undefined) {
+          return;
         }
+
+        const next = clampIndex(target, items.length);
+        const page = index - offset;
+        const animated =
+          (options?.animated ?? true) && layoutRef.current !== null;
+
+        if (!animated) {
+          // Put the item on the current page. Nothing has to scroll.
+          moveTo({ index: next, offset: next - page, leaving: null });
+          scheduleOnUI(goToPage, state, callbacks, page, 0, false);
+
+          if (next !== index) {
+            scheduleOnUI(clearZoom, state, page);
+          }
+          return;
+        }
+
+        const nextPage = page + Math.sign(next - index);
+
+        if (Math.abs(next - index) <= 1) {
+          scheduleOnUI(goToPage, state, callbacks, nextPage, undefined, true);
+          return;
+        }
+
+        // The items in between are not rendered, so sliding past them would
+        // show an empty track. Slide straight from this item to that one.
+        slideRef.current = nextPage;
+        moveTo({
+          index: next,
+          offset: next - nextPage,
+          leaving: { item: items[index] as T, key, index, page },
+        });
       },
       resetZoom(options) {
-        scheduleOnUI(resetZoom, indexRef.current, options?.animated ?? true);
+        scheduleOnUI((animated: boolean) => {
+          'worklet';
+          if (animated && state.zoomPage.value === state.page.value) {
+            settleZoomTo(state, { scale: 1, x: 0, y: 0 });
+          } else {
+            clearZoom(state, state.page.value);
+          }
+        }, options?.animated ?? true);
       },
     }),
-    [goToPage, resetZoom]
+    [state, callbacks, moveTo]
   );
 
-  const handleLayout = (event: LayoutChangeEvent) => {
+  const handleLayout = useCallback((event: LayoutChangeEvent) => {
     const { width, height } = event.nativeEvent.layout;
     const previous = layoutRef.current;
 
@@ -248,145 +384,105 @@ export function Gallery<T>({
     }
 
     layoutRef.current = { width, height };
-    state.width.value = width;
-    state.height.value = height;
-    cancelAnimation(state.scroll);
-    state.scroll.value = restingScrollAt(indexRef.current);
-    scheduleOnUI(resetZoom, indexRef.current, false);
-    applyContentSize();
-    setLayout({ width, height });
-  };
+    setLayout(layoutRef.current);
+  }, []);
 
   const handleMeasure = useCallback(
     (key: string, size: Size) => {
-      const previous = measuredRef.current.get(key);
-
-      if (previous?.width === size.width && previous?.height === size.height) {
-        return;
-      }
-
       measuredRef.current.set(key, size);
 
-      if (key === activeKeyRef.current) {
+      if (key === positionRef.current.key) {
         applyContentSize();
       }
     },
     [applyContentSize]
   );
 
-  const first = Math.max(0, index - windowSize);
-  const last = Math.min(data.length - 1, index + windowSize);
-  const visible: number[] = [];
+  const content = useMemo<TrackContent | null>(() => {
+    if (!layout) {
+      return null;
+    }
 
-  for (let itemIndex = first; itemIndex <= last; itemIndex++) {
-    visible.push(itemIndex);
-  }
+    const { index: current, offset, leaving } = position;
+    const stride = layout.width + gap;
+    // Moves in blocks, so that turning a page seldom moves the other pages.
+    const margin = windowSize + 1;
+    const start =
+      Math.floor((current - offset) / TRACK_BLOCK) * TRACK_BLOCK - margin;
+    const elements: ReactNode[] = [];
 
-  return (
-    <GestureDetector gesture={gesture}>
-      <View
-        style={[styles.root, style]}
-        testID={testID}
-        onLayout={handleLayout}
-      >
-        {layout !== null &&
-          visible.map((itemIndex) => {
-            const item = data[itemIndex] as T;
-            const intrinsic = itemSize?.(item, itemIndex);
+    const addPage = (item: T, key: string, index: number, page: number) => {
+      const intrinsic = itemSize?.(item, index);
+      const fitted = intrinsic ? containSize(intrinsic, layout) : undefined;
 
-            return (
-              <GalleryPage
-                key={keys[itemIndex]}
-                itemKey={keys[itemIndex] ?? String(itemIndex)}
-                info={{ item, index: itemIndex, isActive: itemIndex === index }}
-                fitted={intrinsic ? containSize(intrinsic, layout) : undefined}
-                renderItem={renderItem}
-                state={state}
-                onMeasure={handleMeasure}
-              />
-            );
-          })}
-      </View>
-    </GestureDetector>
-  );
-}
+      elements.push(
+        <GalleryPage
+          key={key}
+          itemKey={key}
+          item={item}
+          index={index}
+          isActive={index === current}
+          page={page}
+          left={(page - start) * stride}
+          width={layout.width}
+          fittedWidth={fitted?.width}
+          fittedHeight={fitted?.height}
+          renderItem={renderItem}
+          state={state}
+          onMeasure={handleMeasure}
+        />
+      );
+    };
 
-type GalleryPageProps<T> = {
-  itemKey: string;
-  info: GalleryRenderItemInfo<T>;
-  /** The item's box when its size is known. Otherwise the item sizes itself. */
-  fitted: Size | undefined;
-  renderItem: (info: GalleryRenderItemInfo<T>) => ReactElement | null;
-  state: GalleryState;
-  onMeasure: (key: string, size: Size) => void;
-};
+    const last = Math.min(data.length - 1, current + windowSize);
 
-function GalleryPage<T>({
-  itemKey,
-  info,
-  fitted,
-  renderItem,
-  state,
-  onMeasure,
-}: GalleryPageProps<T>) {
-  const { index, isActive } = info;
+    for (
+      let index = Math.max(0, current - windowSize);
+      index <= last;
+      index++
+    ) {
+      const item = data[index] as T;
+      const key = keyExtractor(item, index);
+      const page = index - offset;
 
-  const pageStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: index * pageSize(state) - state.scroll.value }],
-  }));
+      // The leaving item keeps its page until it is out of sight.
+      if (page !== leaving?.page && key !== leaving?.key) {
+        addPage(item, key, index, page);
+      }
+    }
 
-  // Translate, then scale around the center: a content point p lands at
-  // p * scale + (x, y), as the zoom math expects.
-  const zoomStyle = useAnimatedStyle(() => {
-    const zoomed = state.zoomIndex.value === index;
-    const pulled = state.index.value === index;
+    if (leaving) {
+      addPage(leaving.item, leaving.key, leaving.index, leaving.page);
+    }
 
     return {
-      transform: [
-        { translateX: zoomed ? state.x.value : 0 },
-        {
-          translateY:
-            (zoomed ? state.y.value : 0) + (pulled ? state.pullY.value : 0),
-        },
-        { scale: zoomed ? state.scale.value : 1 },
-      ],
+      pages: elements,
+      left: start * stride,
+      width: (TRACK_BLOCK + 2 * margin) * stride,
     };
-  });
+  }, [
+    layout,
+    position,
+    data,
+    itemSize,
+    keyExtractor,
+    renderItem,
+    gap,
+    windowSize,
+    state,
+    handleMeasure,
+  ]);
 
   return (
-    <Animated.View
-      style={[StyleSheet.absoluteFill, pageStyle]}
-      accessibilityElementsHidden={!isActive}
-      importantForAccessibility={isActive ? 'auto' : 'no-hide-descendants'}
-    >
-      <Animated.View style={[styles.zoom, zoomStyle]}>
-        <View
-          collapsable={false}
-          style={fitted}
-          onLayout={
-            fitted
-              ? undefined
-              : (event) => {
-                  const { width, height } = event.nativeEvent.layout;
-                  onMeasure(itemKey, { width, height });
-                }
-          }
-        >
-          {renderItem(info)}
-        </View>
-      </Animated.View>
-    </Animated.View>
+    <TrackContext.Provider value={content}>
+      <GallerySurface
+        state={state}
+        callbacks={callbacks}
+        onLayout={handleLayout}
+        style={style}
+        testID={testID}
+      />
+      {pullOffset && <PullMirror from={state.pullY} to={pullOffset} />}
+    </TrackContext.Provider>
   );
 }
-
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    overflow: 'hidden',
-  },
-  zoom: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-});

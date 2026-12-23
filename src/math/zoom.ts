@@ -1,7 +1,9 @@
-import { clamp, clampSymmetric } from './clamp';
+import { clampSymmetric } from './clamp';
 import type { Point, Size, ZoomTransform } from './types';
 
 const ZOOMED_EPSILON = 0.01;
+// How much of a pinch past a limit still shows, as a power of the ratio.
+const SCALE_RESISTANCE = 0.4;
 
 /**
  * The size an item of `item` size takes when fitted inside `container` without
@@ -59,6 +61,52 @@ export function isZoomed(scale: number): boolean {
   return scale > 1 + ZOOMED_EPSILON;
 }
 
+/**
+ * Lets a pinch go past fit and past `maxScale` with growing resistance, instead
+ * of stopping dead there. Between the two it returns `scale` as is.
+ */
+export function resistScale(scale: number, maxScale: number): number {
+  'worklet';
+  if (scale < 1) {
+    return Math.pow(Math.max(scale, 0), SCALE_RESISTANCE);
+  }
+
+  return scale > maxScale
+    ? maxScale * Math.pow(scale / maxScale, SCALE_RESISTANCE)
+    : scale;
+}
+
+/** The inverse of `resistScale`, so a pinch can carry on from a resisted scale. */
+export function unresistScale(scale: number, maxScale: number): number {
+  'worklet';
+  if (scale < 1) {
+    return Math.pow(Math.max(scale, 0), 1 / SCALE_RESISTANCE);
+  }
+
+  return scale > maxScale
+    ? maxScale * Math.pow(scale / maxScale, 1 / SCALE_RESISTANCE)
+    : scale;
+}
+
+/** Scales `transform` to `scale` while the content under `focal` stays there. */
+export function scaleAround(
+  transform: ZoomTransform,
+  scale: number,
+  focal: Point,
+  container: Size
+): ZoomTransform {
+  'worklet';
+  const ratio = scale / transform.scale;
+  const focalX = focal.x - container.width / 2;
+  const focalY = focal.y - container.height / 2;
+
+  return {
+    scale,
+    x: focalX - ratio * (focalX - transform.x),
+    y: focalY - ratio * (focalY - transform.y),
+  };
+}
+
 export type PinchInput = {
   /** The transform when the pinch began. */
   start: ZoomTransform;
@@ -69,7 +117,6 @@ export type PinchInput = {
   /** The scale reported by the pinch gesture, relative to its start. */
   scaleChange: number;
   container: Size;
-  minScale: number;
   maxScale: number;
 };
 
@@ -84,20 +131,17 @@ export type PinchInput = {
  */
 export function pinchTransform(input: PinchInput): ZoomTransform {
   'worklet';
-  const { start, startFocal, focal, container } = input;
-  const scale = clamp(
-    start.scale * input.scaleChange,
-    input.minScale,
-    input.maxScale
+  const { start, startFocal, focal, container, maxScale } = input;
+  const scale = resistScale(
+    unresistScale(start.scale, maxScale) * input.scaleChange,
+    maxScale
   );
-  const ratio = scale / start.scale;
-  const centerX = container.width / 2;
-  const centerY = container.height / 2;
+  const held = scaleAround(start, scale, startFocal, container);
 
   return {
     scale,
-    x: focal.x - centerX - ratio * (startFocal.x - centerX - start.x),
-    y: focal.y - centerY - ratio * (startFocal.y - centerY - start.y),
+    x: held.x + focal.x - startFocal.x,
+    y: held.y + focal.y - startFocal.y,
   };
 }
 
@@ -124,16 +168,8 @@ export function doubleTapTransform(input: DoubleTapInput): ZoomTransform {
     return { scale: 1, x: 0, y: 0 };
   }
 
-  const ratio = targetScale / current.scale;
-  const focalX = focal.x - container.width / 2;
-  const focalY = focal.y - container.height / 2;
-
   return clampTransform(
-    {
-      scale: targetScale,
-      x: focalX - ratio * (focalX - current.x),
-      y: focalY - ratio * (focalY - current.y),
-    },
+    scaleAround(current, targetScale, focal, container),
     content,
     container
   );
