@@ -158,7 +158,7 @@ function zoomOf(label: string): Transform {
 }
 
 // Text > measure view > zoom view > page > track. Where the page is on screen.
-function pageOffsetOf(label: string): number {
+function pageOffsetOf(label: string | RegExp): number {
   const page = screen.getByText(label, { includeHiddenElements: true }).parent
     ?.parent?.parent;
   const track = page?.parent;
@@ -351,6 +351,116 @@ describe('scrolling to a far index', () => {
     expect(pageOffsetOf('item 5 active')).toBe(0);
     expect(pageOffsetOf('item 4')).toBe(-WIDTH);
     expect(pageOffsetOf('item 6')).toBe(WIDTH);
+  });
+
+  // What is on screen must only ever slide. The offsets are those of the items
+  // that show, from left to right.
+  const onScreen = () =>
+    data
+      .filter((item) =>
+        screen.queryByText(new RegExp(`^${item}( active)?$`), {
+          includeHiddenElements: true,
+        })
+      )
+      .map((item) => ({
+        item,
+        offset: pageOffsetOf(new RegExp(`^${item}( active)?$`)),
+      }))
+      .filter(({ offset }) => Math.abs(offset) < WIDTH)
+      .sort((a, b) => a.offset - b.offset);
+
+  it('keeps everything on screen when it turns pages faster than it slides', async () => {
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, initialIndex: 5, ref });
+
+    for (const index of [6, 7, 8]) {
+      await act(async () => {
+        ref.current?.scrollToIndex(index);
+      });
+      await advance(32);
+      expect(onScreen()).toHaveLength(2);
+    }
+
+    await settle();
+    expect(pageOffsetOf('item 8 active')).toBe(0);
+    expect(
+      screen.queryByText('item 5', { includeHiddenElements: true })
+    ).toBeNull();
+  });
+
+  it('does not swap an item on screen when it heads elsewhere in the middle of a slide', async () => {
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, initialIndex: 5, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(20);
+    });
+    await advance(80);
+    expect(onScreen().map(({ item }) => item)).toEqual(['item 5', 'item 20']);
+
+    await act(async () => {
+      ref.current?.scrollToIndex(10);
+    });
+    expect(onScreen().map(({ item }) => item)).toEqual(['item 5', 'item 20']);
+
+    await settle();
+    expect(pageOffsetOf('item 10 active')).toBe(0);
+    expect(pageOffsetOf('item 9')).toBe(-WIDTH);
+    expect(pageOffsetOf('item 11')).toBe(WIDTH);
+  });
+
+  it('reaches the item next to a far one that it is still sliding to', async () => {
+    const onIndexChange = jest.fn();
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, initialIndex: 10, onIndexChange, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(22);
+    });
+    await advance(60);
+    await act(async () => {
+      ref.current?.scrollToIndex(21);
+    });
+    await settle();
+
+    expect(pageOffsetOf('item 21 active')).toBe(0);
+    expect(pageOffsetOf('item 20')).toBe(-WIDTH);
+    expect(pageOffsetOf('item 22')).toBe(WIDTH);
+    expect(onIndexChange.mock.calls).toEqual([[22], [21]]);
+  });
+
+  it('returns to the item it left when asked to before it is gone', async () => {
+    const ref = createRef<GalleryRef>();
+    await renderGallery({ data, initialIndex: 5, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(20);
+    });
+    await advance(80);
+    await act(async () => {
+      ref.current?.scrollToIndex(5);
+    });
+    expect(onScreen().map(({ item }) => item)).toEqual(['item 5', 'item 20']);
+
+    await settle();
+    expect(pageOffsetOf('item 5 active')).toBe(0);
+    expect(pageOffsetOf('item 6')).toBe(WIDTH);
+  });
+
+  it('keeps the item it leaves when the list changes during the slide', async () => {
+    const ref = createRef<GalleryRef>();
+    const { rerender } = await renderGallery({ data, initialIndex: 5, ref });
+
+    await act(async () => {
+      ref.current?.scrollToIndex(20);
+    });
+    await advance(80);
+    await rerender(element({ data: ['new', ...data], ref }));
+    expect(onScreen().map(({ item }) => item)).toEqual(['item 5', 'item 20']);
+
+    await settle();
+    expect(pageOffsetOf('item 20 active')).toBe(0);
+    expect(pageOffsetOf('item 19')).toBe(-WIDTH);
   });
 
   it('replaces the item on screen when not animated', async () => {
@@ -874,6 +984,28 @@ describe('continuity', () => {
 
       expect(screen.getByText('a active')).toBeTruthy();
       expect(zoomOf('a active').scale).toBe(2.5);
+    });
+
+    it('keeps its zoom when the next item is zoomed before it has left', async () => {
+      await leaveZoomedItemAndCatch();
+      const left = zoomOf('a');
+
+      await act(async () => {
+        fireGestureHandler(getByGestureTestId('gallery-double-tap'), [
+          { state: State.BEGAN, x: WIDTH / 2, y: HEIGHT / 2 },
+          { state: State.ACTIVE, x: WIDTH / 2, y: HEIGHT / 2 },
+          { state: State.END, x: WIDTH / 2, y: HEIGHT / 2 },
+        ]);
+      });
+      await advance(32);
+
+      expect(pageOffsetOf('a')).toBeGreaterThan(-WIDTH);
+      expect(zoomOf('a')).toEqual(left);
+      expect(zoomOf('b active').scale).toBeGreaterThan(1);
+
+      await settle();
+      expect(zoomOf('a').scale).toBe(1);
+      expect(zoomOf('b active').scale).toBe(2.5);
     });
   });
 });

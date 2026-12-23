@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { selectPage } from '../paging';
+import { selectPage, visiblePages } from '../paging';
 
 const pageSize = 400;
 const base = {
@@ -96,6 +96,27 @@ describe('selectPage', () => {
       expect(selectPage({ ...caught, offset: 800 - 20, velocity: -3000 })).toBe(
         2
       );
+    });
+  });
+});
+
+describe('visiblePages', () => {
+  it('is the page itself at rest', () => {
+    expect(visiblePages(3 * pageSize, pageSize)).toEqual({ first: 3, last: 3 });
+    // A stride that does not divide evenly.
+    const stride = 402 + 16 / 3;
+    expect(visiblePages(7 * stride, stride)).toEqual({ first: 7, last: 7 });
+    expect(visiblePages(-7 * stride, stride)).toEqual({ first: -7, last: -7 });
+  });
+
+  it('is both pages between two', () => {
+    expect(visiblePages(3.1 * pageSize, pageSize)).toEqual({
+      first: 3,
+      last: 4,
+    });
+    expect(visiblePages(-1.1 * pageSize, pageSize)).toEqual({
+      first: -2,
+      last: -1,
     });
   });
 });

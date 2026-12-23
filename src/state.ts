@@ -2,8 +2,13 @@ import type { SharedValue } from 'react-native-reanimated';
 import { useSharedValue } from 'react-native-reanimated';
 import { useMemo } from 'react';
 
+import type { ZoomTransform } from './math/types';
+
 export const DEFAULT_MAX_SCALE = 4;
 export const DEFAULT_DOUBLE_TAP_SCALE = 2.5;
+
+/** The zoom of the item on `page`. */
+export type PageZoom = ZoomTransform & { page: number };
 
 /**
  * Shared values the gestures, the items and the component all read.
@@ -33,6 +38,11 @@ export type GalleryState = {
    * slide ends, so a zoomed item keeps its zoom while it slides away.
    */
   zoomPage: SharedValue<number>;
+  /**
+   * An item that was zoomed when the zoom moved on to another page during a
+   * slide. It stays the way it was until the slide ends.
+   */
+  leftZoom: SharedValue<PageZoom | null>;
   scale: SharedValue<number>;
   x: SharedValue<number>;
   y: SharedValue<number>;
@@ -57,6 +67,7 @@ export function useGalleryState(): GalleryState {
   const scroll = useSharedValue(0);
   const page = useSharedValue(0);
   const zoomPage = useSharedValue(0);
+  const leftZoom = useSharedValue<PageZoom | null>(null);
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -82,6 +93,7 @@ export function useGalleryState(): GalleryState {
       scroll,
       page,
       zoomPage,
+      leftZoom,
       scale,
       x,
       y,
@@ -104,6 +116,7 @@ export function useGalleryState(): GalleryState {
       scroll,
       page,
       zoomPage,
+      leftZoom,
       scale,
       x,
       y,

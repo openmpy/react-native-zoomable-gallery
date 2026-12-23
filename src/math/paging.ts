@@ -6,6 +6,22 @@ export const DEFAULT_PAGE_PROJECTION = 0.2;
 // The share of a page the release velocity must be worth to count as a swipe.
 const QUICK_SWIPE = 0.25;
 
+// The share of a page that may show before it counts as on screen. It absorbs
+// rounding at rest and is less than a pixel or two.
+const SLIVER = 0.002;
+
+/** The first and the last page on screen at scroll position `offset`. */
+export function visiblePages(
+  offset: number,
+  pageSize: number
+): { first: number; last: number } {
+  'worklet';
+  return {
+    first: Math.floor(offset / pageSize + SLIVER),
+    last: Math.ceil(offset / pageSize - SLIVER),
+  };
+}
+
 export type PageInput = {
   /** Scroll position in points. Page `n` rests at `n * pageSize`. */
   offset: number;
